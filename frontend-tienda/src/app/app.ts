@@ -10,7 +10,12 @@ import {
   Inventario,
   Resena,
   ResenasRespuesta,
-  CotizacionEnvio
+  CotizacionEnvio,
+  Categoria,
+  DatosProducto,
+  Pedido,
+  Envio,
+  EstadoEnvio
 } from './core/services/api.service';
 
 interface ProductoTienda extends Producto {
@@ -40,6 +45,50 @@ export class App implements OnInit {
   productos: ProductoTienda[] = [];
   autenticado = false;
   usuario: Usuario | null = null;
+
+  // ADMINISTRACIÓN DE PRODUCTOS
+  mostrarPanelAdmin = false;
+  vistaAdmin: 'productos' | 'usuarios' | 'categorias' | 'pedidos' | 'envios' = 'productos';
+  pedidosAdmin: Pedido[] = [];
+  cargandoPedidos = false;
+  errorPedidos = '';
+  pedidoSeleccionadoAdmin: Pedido | null = null;
+
+  // ADMINISTRACIÓN DE ENVÍOS
+  enviosAdmin: Envio[] = [];
+  cargandoEnvios = false;
+  envioActualizandoId: number | null = null;
+  errorEnvios = '';
+  mensajeEnvios = '';
+
+  usuariosAdmin: Usuario[] = [];
+  cargandoUsuarios = false;
+  errorUsuarios = '';
+  mensajeUsuarios = '';
+  categorias: Categoria[] = [];
+  cargandoCategorias = false;
+  errorCategorias = '';
+  mensajeCategorias = '';
+  categoriaEditandoId: number | null = null;
+
+  formularioCategoria = {
+    nombre: '',
+    descripcion: ''
+  };
+
+  cargandoAdmin = false;
+  errorAdmin = '';
+  mensajeAdmin = '';
+  productoEditandoId: number | null = null;
+
+  formularioProducto: DatosProducto = {
+    nombre: '',
+    descripcion: '',
+    precio: 0,
+    categoria_id: null
+  };
+
+  existenciasProducto = 0;
 
   carrito: Carrito | null = null;
   mostrarCarrito = false;
@@ -89,6 +138,10 @@ export class App implements OnInit {
 
   actualizarVista(): void {
     this.cdr.markForCheck();
+  }
+
+  get esAdministrador(): boolean {
+    return this.usuario?.rol === 'administrador';
   }
 
   ngOnInit(): void {
@@ -715,12 +768,600 @@ export class App implements OnInit {
     });
   }
 
+  // ==========================================
+  // ADMINISTRACIÓN DEL CATÁLOGO
+  // ==========================================
+
+  abrirPanelAdmin(): void {
+    if (!this.esAdministrador) return;
+
+    this.mostrarPanelAdmin = true;
+    this.vistaAdmin = 'productos';
+    this.mostrarCarrito = false;
+    this.errorAdmin = '';
+    this.mensajeAdmin = '';
+
+    this.cargarCategorias();
+    this.cargarProductos();
+    this.actualizarVista();
+  }
+
+  volverAlCatalogo(): void {
+    this.mostrarPanelAdmin = false;
+    this.cancelarEdicionProducto();
+    this.actualizarVista();
+  }
+
+  abrirGestionUsuarios(): void {
+    if (!this.esAdministrador) return;
+
+    this.vistaAdmin = 'usuarios';
+    this.errorUsuarios = '';
+    this.mensajeUsuarios = '';
+    this.cargarUsuarios();
+    this.actualizarVista();
+  }
+
+  cargarUsuarios(): void {
+    if (!this.esAdministrador || this.cargandoUsuarios) return;
+
+    this.cargandoUsuarios = true;
+    this.errorUsuarios = '';
+    this.api.obtenerUsuarios().subscribe({
+      next: (respuesta) => {
+        this.usuariosAdmin = (respuesta.usuarios ?? [])
+          .filter(usuario => usuario.id !== this.usuario?.id);
+        this.cargandoUsuarios = false;
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.cargandoUsuarios = false;
+        this.errorUsuarios =
+          err.error?.error || 'No se pudieron cargar los usuarios.';
+        this.actualizarVista();
+      }
+    });
+  }
+
+  cambiarRolUsuario(usuario: Usuario): void {
+    if (!this.esAdministrador || this.cargandoUsuarios) return;
+    if (usuario.id === this.usuario?.id) return;
+
+    const nuevoRol: 'cliente' | 'administrador' =
+      usuario.rol === 'administrador' ? 'cliente' : 'administrador';
+
+    const confirmar = window.confirm(
+      `¿Cambiar el rol de ${usuario.nombre} a "${nuevoRol}"?`
+    );
+
+    if (!confirmar) return;
+
+    this.cargandoUsuarios = true;
+    this.errorUsuarios = '';
+    this.mensajeUsuarios = '';
+    this.api.actualizarRolUsuario(usuario.id, nuevoRol).subscribe({
+      next: (respuesta) => {
+        const indice = this.usuariosAdmin.findIndex(
+          elemento => elemento.id === usuario.id
+        );
+
+        if (indice !== -1) {
+          this.usuariosAdmin[indice] = respuesta.usuario;
+        }
+
+        this.mensajeUsuarios =
+          respuesta.mensaje || 'Rol actualizado correctamente.';
+        this.cargandoUsuarios = false;
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.cargandoUsuarios = false;
+        this.errorUsuarios =
+          err.error?.error ||
+          err.error?.message ||
+          'No se pudo actualizar el rol.';
+        this.actualizarVista();
+      }
+    });
+  }
+
+  abrirGestionCategorias(): void {
+    if (!this.esAdministrador) return;
+
+    this.vistaAdmin = 'categorias';
+    this.errorCategorias = '';
+    this.mensajeCategorias = '';
+    this.cargarCategorias();
+    this.actualizarVista();
+  }
+
+  abrirGestionPedidos(): void {
+    if (!this.esAdministrador) return;
+
+    this.vistaAdmin = 'pedidos';
+    this.pedidoSeleccionadoAdmin = null;
+    this.errorPedidos = '';
+    this.errorEnvios = '';
+    this.mensajeEnvios = '';
+    this.cargarPedidosAdmin();
+    this.cargarEnviosAdmin();
+    this.actualizarVista();
+  }
+
+  cargarPedidosAdmin(): void {
+    if (!this.esAdministrador || this.cargandoPedidos) return;
+
+    this.cargandoPedidos = true;
+    this.errorPedidos = '';
+
+    this.api.obtenerPedidosAdmin().subscribe({
+      next: (pedidos) => {
+        this.pedidosAdmin = pedidos ?? [];
+        this.cargandoPedidos = false;
+
+        if (this.pedidoSeleccionadoAdmin) {
+          this.pedidoSeleccionadoAdmin =
+            this.pedidosAdmin.find(
+              pedido => pedido.id === this.pedidoSeleccionadoAdmin?.id
+            ) ?? null;
+        }
+
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.cargandoPedidos = false;
+        this.errorPedidos =
+          err.error?.error ||
+          err.error?.message ||
+          'No se pudieron cargar los pedidos.';
+        this.actualizarVista();
+      }
+    });
+  }
+
+  abrirGestionEnvios(): void {
+    if (!this.esAdministrador) return;
+
+    this.vistaAdmin = 'envios';
+    this.errorEnvios = '';
+    this.mensajeEnvios = '';
+    this.cargarEnviosAdmin();
+    this.actualizarVista();
+  }
+
+  cargarEnviosAdmin(): void {
+    if (!this.esAdministrador || this.cargandoEnvios) return;
+
+    this.cargandoEnvios = true;
+    this.errorEnvios = '';
+    this.mensajeEnvios = '';
+
+    this.api.obtenerEnviosAdmin().subscribe({
+      next: (respuesta) => {
+        this.enviosAdmin = respuesta.envios ?? [];
+        this.cargandoEnvios = false;
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.cargandoEnvios = false;
+        this.errorEnvios =
+          err.error?.detail ||
+          err.error?.error ||
+          err.error?.message ||
+          'No se pudieron cargar los envíos.';
+        this.actualizarVista();
+      }
+    });
+  }
+
+  obtenerEnvioPedido(pedidoId: number): Envio | undefined {
+    return this.enviosAdmin.find(
+      envio => envio.pedido_id === pedidoId
+    );
+  }
+
+  estadosSiguientesEnvio(estado: EstadoEnvio): EstadoEnvio[] {
+    const transiciones: Record<EstadoEnvio, EstadoEnvio[]> = {
+      pendiente: ['preparando', 'cancelado'],
+      preparando: ['en_transito', 'cancelado'],
+      en_transito: ['entregado'],
+      entregado: [],
+      cancelado: []
+    };
+
+    return transiciones[estado] ?? [];
+  }
+
+  actualizarEstadoEnvio(envio: Envio, nuevoEstado: EstadoEnvio): void {
+    if (!this.esAdministrador) return;
+    if (this.envioActualizandoId !== null) return;
+    if (!this.estadosSiguientesEnvio(envio.estado).includes(nuevoEstado)) {
+      return;
+    }
+
+    const confirmar = window.confirm(
+      `¿Cambiar el estado del envío del pedido #${envio.pedido_id} ` +
+      `de "${envio.estado}" a "${nuevoEstado}"?`
+    );
+
+    if (!confirmar) {
+      this.actualizarVista();
+      return;
+    }
+
+    this.envioActualizandoId = envio.id;
+    this.errorEnvios = '';
+    this.mensajeEnvios = '';
+
+    this.api.actualizarEstadoEnvio(envio.id, nuevoEstado).subscribe({
+      next: (respuesta) => {
+        const indice = this.enviosAdmin.findIndex(
+          elemento => elemento.id === envio.id
+        );
+
+        if (indice !== -1) {
+          this.enviosAdmin[indice] = respuesta.envio;
+        }
+
+        this.envioActualizandoId = null;
+
+        // Refrescar pedidos y envíos para mostrar la sincronización.
+        this.cargarPedidosAdmin();
+        this.cargarEnviosAdmin();
+
+        this.mensajeEnvios =
+          respuesta.mensaje || 'Estado del envío actualizado correctamente.';
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.errorEnvios =
+          err.error?.detail ||
+          err.error?.error ||
+          err.error?.message ||
+          'No se pudo actualizar el estado del envío.';
+
+        this.envioActualizandoId = null;
+        this.actualizarVista();
+      }
+    });
+  }
+
+  verDetallePedidoAdmin(pedido: Pedido): void {
+    this.pedidoSeleccionadoAdmin =
+      this.pedidoSeleccionadoAdmin?.id === pedido.id ? null : pedido;
+
+    this.actualizarVista();
+  }
+
+  cargarCategorias(): void {
+    if (this.cargandoCategorias) return;
+
+    this.cargandoCategorias = true;
+    this.errorCategorias = '';
+
+    this.api.obtenerCategorias().subscribe({
+      next: (respuesta) => {
+        this.categorias = respuesta.categorias ?? [];
+        this.cargandoCategorias = false;
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.cargandoCategorias = false;
+        this.errorCategorias =
+          err.error?.error || 'No se pudieron cargar las categorías.';
+        this.actualizarVista();
+      }
+    });
+  }
+
+  nuevaCategoria(): void {
+    this.categoriaEditandoId = null;
+    this.formularioCategoria = {
+      nombre: '',
+      descripcion: ''
+    };
+    this.errorCategorias = '';
+    this.mensajeCategorias = '';
+    this.actualizarVista();
+  }
+
+  editarCategoria(categoria: Categoria): void {
+    if (!this.esAdministrador) return;
+
+    this.categoriaEditandoId = categoria.id;
+    this.formularioCategoria = {
+      nombre: categoria.nombre,
+      descripcion: categoria.descripcion ?? ''
+    };
+    this.errorCategorias = '';
+    this.mensajeCategorias = '';
+    this.actualizarVista();
+  }
+
+  cancelarEdicionCategoria(): void {
+    this.nuevaCategoria();
+  }
+
+  guardarCategoria(): void {
+    if (!this.esAdministrador || this.cargandoCategorias) return;
+
+    const nombre = this.formularioCategoria.nombre.trim();
+    const descripcion = this.formularioCategoria.descripcion.trim();
+
+    if (nombre.length < 2) {
+      this.errorCategorias = 'El nombre debe tener al menos 2 caracteres.';
+      this.actualizarVista();
+      return;
+    }
+
+    const datos = {
+      nombre,
+      descripcion: descripcion || null
+    };
+
+    this.cargandoCategorias = true;
+    this.errorCategorias = '';
+    this.mensajeCategorias = '';
+
+    const operacion = this.categoriaEditandoId
+      ? this.api.actualizarCategoria(this.categoriaEditandoId, datos)
+      : this.api.crearCategoria(datos);
+
+    operacion.subscribe({
+      next: (respuesta) => {
+        this.cargandoCategorias = false;
+        this.mensajeCategorias =
+          respuesta.mensaje || 'Categoría guardada correctamente.';
+        this.categoriaEditandoId = null;
+        this.formularioCategoria = {
+          nombre: '',
+          descripcion: ''
+        };
+        this.cargarCategorias();
+        this.cargarProductos();
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.cargandoCategorias = false;
+        this.errorCategorias =
+          err.error?.detalles?.nombre?.[0] ||
+          err.error?.error ||
+          err.error?.message ||
+          'No se pudo guardar la categoría.';
+        this.actualizarVista();
+      }
+    });
+  }
+
+  eliminarCategoria(categoria: Categoria): void {
+    if (!this.esAdministrador || this.cargandoCategorias) return;
+
+    const confirmar = window.confirm(
+      `¿Deseas eliminar la categoría "${categoria.nombre}"?`
+    );
+
+    if (!confirmar) return;
+
+    this.cargandoCategorias = true;
+    this.errorCategorias = '';
+    this.mensajeCategorias = '';
+
+    this.api.eliminarCategoria(categoria.id).subscribe({
+      next: (respuesta) => {
+        this.cargandoCategorias = false;
+        this.mensajeCategorias =
+          respuesta.mensaje || 'Categoría eliminada correctamente.';
+
+        if (this.categoriaEditandoId === categoria.id) {
+          this.nuevaCategoria();
+        }
+
+        this.cargarCategorias();
+        this.cargarProductos();
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.cargandoCategorias = false;
+        this.errorCategorias =
+          err.error?.error ||
+          err.error?.message ||
+          'No se pudo eliminar la categoría.';
+        this.actualizarVista();
+      }
+    });
+  }
+
+  nuevoProducto(): void {
+    this.productoEditandoId = null;
+    this.formularioProducto = {
+      nombre: '',
+      descripcion: '',
+      precio: 0,
+      categoria_id: null
+    };
+    this.existenciasProducto = 0;
+    this.errorAdmin = '';
+    this.mensajeAdmin = '';
+    this.actualizarVista();
+  }
+
+  editarProducto(producto: ProductoTienda): void {
+    if (!this.esAdministrador) return;
+
+    this.productoEditandoId = producto.id;
+    this.formularioProducto = {
+      nombre: producto.nombre,
+      descripcion: producto.descripcion ?? '',
+      precio: Number(producto.precio),
+      categoria_id: producto.categoria_id
+    };
+    this.existenciasProducto = producto.stock;
+
+    this.errorAdmin = '';
+    this.mensajeAdmin = '';
+    this.actualizarVista();
+  }
+
+  cancelarEdicionProducto(): void {
+    this.nuevoProducto();
+  }
+
+  guardarProducto(): void {
+    if (!this.esAdministrador || this.cargandoAdmin) return;
+
+    const nombre = this.formularioProducto.nombre.trim();
+    const descripcion = this.formularioProducto.descripcion?.trim() ?? '';
+    const precio = Number(this.formularioProducto.precio);
+    const existencias = Number(this.existenciasProducto);
+    const idEditando = this.productoEditandoId;
+
+    if (nombre.length < 2) {
+      this.errorAdmin = 'El nombre debe tener al menos 2 caracteres.';
+      this.actualizarVista();
+      return;
+    }
+
+    if (!Number.isFinite(precio) || precio < 0) {
+      this.errorAdmin = 'Introduce un precio válido.';
+      this.actualizarVista();
+      return;
+    }
+
+    if (!Number.isSafeInteger(existencias) || existencias < 0) {
+      this.errorAdmin = 'Las existencias deben ser un número entero mayor o igual a cero.';
+      this.actualizarVista();
+      return;
+    }
+
+    const datos: DatosProducto = {
+      nombre,
+      descripcion,
+      precio,
+      categoria_id: this.formularioProducto.categoria_id
+        ? Number(this.formularioProducto.categoria_id)
+        : null
+    };
+
+    this.cargandoAdmin = true;
+    this.errorAdmin = '';
+    this.mensajeAdmin = '';
+    this.actualizarVista();
+
+    const finalizar = (mensaje: string) => {
+      this.cargandoAdmin = false;
+      this.nuevoProducto();
+      this.mensajeAdmin = mensaje;
+      this.cargarProductos();
+      this.actualizarVista();
+    };
+
+    const mostrarError = (err: any, mensaje: string) => {
+      this.cargandoAdmin = false;
+      this.errorAdmin = err.error?.message || err.error?.error || mensaje;
+      this.actualizarVista();
+    };
+
+    if (idEditando !== null) {
+      this.api.actualizarProducto(idEditando, datos).subscribe({
+        next: () => {
+          this.api.actualizarInventario(idEditando, existencias).subscribe({
+            next: () => finalizar('Producto y existencias actualizados correctamente.'),
+            error: (err) => {
+              if (err.status === 404) {
+                this.api.registrarInventario(idEditando, existencias).subscribe({
+                  next: () => finalizar('Producto actualizado e inventario registrado correctamente.'),
+                  error: (errorRegistro) => mostrarError(
+                    errorRegistro,
+                    'El producto se actualizó, pero no se pudo registrar su inventario.'
+                  )
+                });
+                return;
+              }
+
+              mostrarError(
+                err,
+                'El producto se actualizó, pero no se pudieron actualizar sus existencias.'
+              );
+            }
+          });
+        },
+        error: (err) => mostrarError(err, 'No se pudo actualizar el producto.')
+      });
+      return;
+    }
+
+    this.api.crearProducto(datos).subscribe({
+      next: (respuesta) => {
+        if (!respuesta.id) {
+          this.cargandoAdmin = false;
+          this.errorAdmin = 'El producto se creó, pero no se recibió su identificador.';
+          this.actualizarVista();
+          return;
+        }
+
+        this.api.registrarInventario(respuesta.id, existencias).subscribe({
+          next: () => finalizar('Producto y existencias registrados correctamente.'),
+          error: (err) => mostrarError(
+            err,
+            'El producto se creó, pero no se pudieron registrar sus existencias. Revisa el inventario antes de volver a registrar el producto.'
+          )
+        });
+      },
+      error: (err) => mostrarError(err, 'No se pudo registrar el producto.')
+    });
+  }
+
+  eliminarProducto(producto: ProductoTienda): void {
+    if (!this.esAdministrador || this.cargandoAdmin) return;
+
+    const confirmar = window.confirm(
+      `¿Deseas retirar "${producto.nombre}" del catálogo?`
+    );
+
+    if (!confirmar) return;
+
+    this.cargandoAdmin = true;
+    this.errorAdmin = '';
+    this.mensajeAdmin = '';
+    this.actualizarVista();
+
+    this.api.eliminarProducto(producto.id).subscribe({
+      next: (respuesta) => {
+        this.cargandoAdmin = false;
+        this.mensajeAdmin =
+          respuesta.mensaje || 'Producto retirado del catálogo.';
+
+        if (this.productoEditandoId === producto.id) {
+          this.nuevoProducto();
+        }
+
+        this.cargarProductos();
+        this.actualizarVista();
+      },
+      error: (err) => {
+        this.cargandoAdmin = false;
+        this.errorAdmin =
+          err.error?.message ||
+          err.error?.error ||
+          'No se pudo retirar el producto.';
+
+        this.actualizarVista();
+      }
+    });
+  }
+
   cerrarSesion(): void {
     localStorage.removeItem('token');
     localStorage.removeItem('usuario');
 
     this.autenticado = false;
     this.usuario = null;
+    this.mostrarPanelAdmin = false;
+    this.vistaAdmin = 'productos';
+    this.usuariosAdmin = [];
+    this.cargandoUsuarios = false;
+    this.errorUsuarios = '';
+    this.mensajeUsuarios = '';
     this.productos = [];
     this.carrito = null;
     this.mostrarCarrito = false;

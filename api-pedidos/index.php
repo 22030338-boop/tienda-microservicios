@@ -589,6 +589,52 @@ function pedidosPorUsuario(string $usuarioId): void {
     responder(200, $resultado);
 }
 
+function todosLosPedidosAdmin(): void {
+    $authorization = obtenerEncabezado('Authorization');
+
+    if (
+        $authorization === null
+        || !preg_match('/^Bearer\\s+(\\S+)$/i', $authorization, $coincidencias)
+    ) {
+        responder(401, ['error' => 'Se requiere un JWT válido']);
+    }
+
+    $url = rtrim(
+        getenv('USUARIOS_API_URL') ?: 'http://api-usuarios:8001',
+        '/'
+    );
+
+    $respuestaAdmin = solicitarApi(
+        "$url/api/usuarios",
+        'GET',
+        null,
+        ['Authorization: Bearer ' . $coincidencias[1]]
+    );
+
+    if ($respuestaAdmin['codigo'] === 401) {
+        responder(401, ['error' => 'Sesión no válida']);
+    }
+
+    if ($respuestaAdmin['codigo'] === 403) {
+        responder(403, ['error' => 'Se requiere rol administrador']);
+    }
+
+    if ($respuestaAdmin['codigo'] !== 200) {
+        responder(502, ['error' => 'No se pudo verificar el permiso administrativo']);
+    }
+
+    $st = db()->query('SELECT * FROM pedidos ORDER BY id DESC');
+    $filas = $st->fetchAll();
+    $detalles = detallesDe(array_column($filas, 'id'));
+
+    $resultado = array_map(
+        fn($f) => formatearPedido($f, $detalles[$f['id']] ?? []),
+        $filas
+    );
+
+    responder(200, $resultado);
+}
+
 function obtenerPedido(int $id): void {
     $pedido = pedidoCompleto($id);
 
@@ -704,7 +750,7 @@ function consultarPerfilAutenticado(): array {
 }
 
 
-function actualizarEstado(int $id): void {
+function actualizarEstado(int $id, bool $interno = false): void {
     $d = cuerpoJson();
 
     if (
@@ -720,28 +766,32 @@ function actualizarEstado(int $id): void {
     $nuevoEstado = $d['estado'];
     $usuarioAutenticado = null;
 
-    // Autorización según el estado solicitado.
-    if (in_array($nuevoEstado, ['pagado', 'enviado'], true)) {
+    // La ruta interna exige la clave de servicio.
+    // La ruta pública conserva sus validaciones originales.
+    if ($interno) {
         validarClaveInterna();
-    }
-
-    if ($nuevoEstado === 'cancelado') {
-        $perfil = consultarPerfilAutenticado();
-
-        if ($perfil['codigo'] === 401) {
-            responder(401, ['error' => 'Se requiere un JWT válido']);
+    } else {
+        if (in_array($nuevoEstado, ['pagado', 'enviado'], true)) {
+            validarClaveInterna();
         }
 
-        if ($perfil['codigo'] !== 200) {
-            responder(502, [
-                'error' => 'No se pudo verificar la identidad del usuario',
-            ]);
-        }
+        if ($nuevoEstado === 'cancelado') {
+            $perfil = consultarPerfilAutenticado();
 
-        $usuarioAutenticado = $perfil['usuario_id'];
+            if ($perfil['codigo'] === 401) {
+                responder(401, ['error' => 'Se requiere un JWT válido']);
+            }
+
+            if ($perfil['codigo'] !== 200) {
+                responder(502, [
+                    'error' => 'No se pudo verificar la identidad del usuario',
+                ]);
+            }
+
+            $usuarioAutenticado = $perfil['usuario_id'];
+        }
     }
 
-    // Bloquear el pedido para evitar actualizaciones concurrentes.
     $pdo = db();
     $pdo->beginTransaction();
 
@@ -761,11 +811,14 @@ function actualizarEstado(int $id): void {
             responder(404, ['error' => 'Pedido no encontrado']);
         }
 
-        // Transiciones permitidas.
-        $transiciones = [
-            'pendiente' => ['pagado', 'cancelado'],
-            'pagado' => ['enviado'],
-        ];
+        // La ruta interna sólo permite sincronizar pedidos pagados
+        // con los eventos de tránsito o cancelación del envío.
+        $transiciones = $interno
+            ? ['pagado' => ['enviado', 'cancelado']]
+            : [
+                'pendiente' => ['pagado', 'cancelado'],
+                'pagado' => ['enviado'],
+            ];
 
         $permitidos = $transiciones[$pedido['estado']] ?? [];
 
@@ -779,9 +832,10 @@ function actualizarEstado(int $id): void {
             ]);
         }
 
-        // Solo el propietario puede cancelar su pedido.
+        // En la ruta pública, sólo el propietario puede cancelar.
         if (
-            $nuevoEstado === 'cancelado'
+            !$interno
+            && $nuevoEstado === 'cancelado'
             && $usuarioAutenticado !== (int) $pedido['usuario_id']
         ) {
             $pdo->rollBack();
@@ -791,8 +845,9 @@ function actualizarEstado(int $id): void {
             ]);
         }
 
-        // Confirmar o liberar las reservas de inventario.
-        if ($nuevoEstado === 'pagado') {
+        // El pago conserva la reserva pendiente.
+        // Se confirma únicamente cuando el envío sale a tránsito.
+        if ($nuevoEstado === 'enviado') {
             if (!procesarReservas($id, 'confirmar')) {
                 $pdo->rollBack();
 
@@ -803,6 +858,7 @@ function actualizarEstado(int $id): void {
             }
         }
 
+        // Cancelar libera exclusivamente reservas pendientes.
         if ($nuevoEstado === 'cancelado') {
             if (!procesarReservas($id, 'liberar')) {
                 $pdo->rollBack();
@@ -850,6 +906,10 @@ try {
         ]);
     }
 
+    if ($ruta === '/api/pedidos' && $metodo === 'GET') {
+        todosLosPedidosAdmin();
+    }
+
     if ($ruta === '/api/pedidos' && $metodo === 'POST') {
         crearPedido();
     }
@@ -859,6 +919,13 @@ try {
         && $metodo === 'GET'
     ) {
         pedidosPorUsuario($m[1]);
+    }
+
+    if (
+        preg_match('#^/api/pedidos/(\d+)/estado-interno$#', $ruta, $m)
+        && $metodo === 'PATCH'
+    ) {
+        actualizarEstado((int) $m[1], true);
     }
 
     if (

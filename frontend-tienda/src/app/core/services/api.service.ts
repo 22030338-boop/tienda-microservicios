@@ -18,6 +18,19 @@ export interface Producto {
   categoria: string | null;
 }
 
+export interface Categoria {
+  id: number;
+  nombre: string;
+  descripcion: string | null;
+}
+
+export interface DatosProducto {
+  nombre: string;
+  descripcion: string | null;
+  precio: number;
+  categoria_id: number | null;
+}
+
 export interface Inventario {
   producto_id: number;
   existencias: number;
@@ -42,12 +55,85 @@ export interface Carrito {
   total: number;
 }
 
+export interface ProductoPedido {
+  producto_id: number;
+  nombre: string;
+  cantidad: number;
+  precio: number;
+}
+
+export interface Pedido {
+  id: number;
+  usuario_id: number;
+  productos: ProductoPedido[];
+  direccion: string | null;
+  subtotal: number;
+  costo_envio: number;
+  total: number;
+  estado: 'pendiente' | 'pagado' | 'enviado' | 'cancelado';
+  guia: string | null;
+  fecha: string;
+}
+
 export interface LoginResponse {
   mensaje: string;
   token: string;
   tipo: string;
   expires_in: number;
   usuario: Usuario;
+}
+
+export interface Resena {
+  id: string;
+  producto_id: number;
+  usuario_id: number;
+  nombre_usuario: string;
+  calificacion: number;
+  comentario: string;
+  fecha: string;
+}
+
+export interface ResenasRespuesta {
+  producto_id: number;
+  promedio: number;
+  total: number;
+  resenas: Resena[];
+}
+
+export interface CotizacionEnvio {
+  zona: string;
+  peso_kg: number;
+  costo: number;
+  dias_estimados: number;
+}
+
+export interface CotizacionEnvioRespuesta {
+  mensaje: string;
+  cotizacion: CotizacionEnvio;
+}
+
+export type EstadoEnvio =
+  | 'pendiente'
+  | 'preparando'
+  | 'en_transito'
+  | 'entregado'
+  | 'cancelado';
+
+export interface Envio {
+  id: number;
+  pedido_id: number;
+  destinatario: string;
+  direccion: string;
+  ciudad: string;
+  costo: number;
+  numero_seguimiento: string | null;
+  estado: EstadoEnvio;
+  creado_en: string;
+  zona: string;
+  peso_kg: number;
+  dias_estimados: number;
+  fecha_estimada_entrega: string | null;
+  actualizado_en: string;
 }
 
 @Injectable({
@@ -82,6 +168,34 @@ export class ApiService {
     );
   }
 
+  obtenerUsuarios(): Observable<{ usuarios: Usuario[] }> {
+    const token = localStorage.getItem('token');
+    const headers = new HttpHeaders({
+      Authorization: `Bearer ${token}`
+    });
+
+    return this.http.get<{ usuarios: Usuario[] }>(
+      `${this.usuariosUrl}/usuarios`,
+      { headers }
+    );
+  }
+
+  actualizarRolUsuario(
+    id: number,
+    rol: 'cliente' | 'administrador'
+  ): Observable<{ mensaje: string; usuario: Usuario }> {
+    const token = localStorage.getItem('token');
+    const headers = new HttpHeaders({
+      Authorization: `Bearer ${token}`
+    });
+
+    return this.http.put<{ mensaje: string; usuario: Usuario }>(
+      `${this.usuariosUrl}/usuarios/${id}/rol`,
+      { rol },
+      { headers }
+    );
+  }
+
   // PRODUCTOS
 
   obtenerProductos(): Observable<{ productos: Producto[] }> {
@@ -93,6 +207,61 @@ export class ApiService {
   obtenerProducto(id: number): Observable<{ producto: Producto }> {
     return this.http.get<{ producto: Producto }>(
       `${this.productosUrl}/productos/${id}`
+    );
+  }
+
+  crearProducto(datos: DatosProducto): Observable<{ mensaje: string; id: number }> {
+    return this.http.post<{ mensaje: string; id: number }>(
+      `${this.productosUrl}/productos`,
+      datos
+    );
+  }
+
+  actualizarProducto(
+    id: number,
+    datos: Partial<DatosProducto>
+  ): Observable<{ mensaje: string }> {
+    return this.http.put<{ mensaje: string }>(
+      `${this.productosUrl}/productos/${id}`,
+      datos
+    );
+  }
+
+  eliminarProducto(id: number): Observable<{ mensaje: string }> {
+    return this.http.delete<{ mensaje: string }>(
+      `${this.productosUrl}/productos/${id}`
+    );
+  }
+
+  obtenerCategorias(): Observable<{ categorias: Categoria[] }> {
+    return this.http.get<{ categorias: Categoria[] }>(
+      `${this.productosUrl}/categorias`
+    );
+  }
+
+  crearCategoria(datos: {
+    nombre: string;
+    descripcion: string | null;
+  }): Observable<{ mensaje: string; id: number }> {
+    return this.http.post<{ mensaje: string; id: number }>(
+      `${this.productosUrl}/categorias`,
+      datos
+    );
+  }
+
+  actualizarCategoria(
+    id: number,
+    datos: { nombre: string; descripcion: string | null }
+  ): Observable<{ mensaje: string }> {
+    return this.http.put<{ mensaje: string }>(
+      `${this.productosUrl}/categorias/${id}`,
+      datos
+    );
+  }
+
+  eliminarCategoria(id: number): Observable<{ mensaje: string }> {
+    return this.http.delete<{ mensaje: string }>(
+      `${this.productosUrl}/categorias/${id}`
     );
   }
 
@@ -110,8 +279,37 @@ export class ApiService {
     );
   }
 
+  registrarInventario(productoId: number, existencias: number): Observable<any> {
+    return this.http.post(
+      `${this.inventarioUrl}/inventario`,
+      { producto_id: productoId, existencias }
+    );
+  }
+
+  actualizarInventario(productoId: number, existencias: number): Observable<any> {
+    return this.http.put(
+      `${this.inventarioUrl}/inventario/${productoId}`,
+      { existencias }
+    );
+  }
 
   // ENVÍOS
+
+  obtenerEnviosAdmin(): Observable<{ envios: Envio[] }> {
+    return this.http.get<{ envios: Envio[] }>(
+      `${this.enviosUrl}/envios`
+    );
+  }
+
+  actualizarEstadoEnvio(
+    envioId: number,
+    estado: EstadoEnvio
+  ): Observable<{ mensaje: string; envio: Envio }> {
+    return this.http.put<{ mensaje: string; envio: Envio }>(
+      `${this.enviosUrl}/envios/${envioId}/estado`,
+      { estado }
+    );
+  }
 
   cotizarEnvio(
     zona: 'local' | 'regional' | 'nacional',
@@ -137,6 +335,19 @@ export class ApiService {
         direccion,
         costo_envio: costoEnvio
       }
+    );
+  }
+
+
+  obtenerPedidosAdmin(): Observable<Pedido[]> {
+    const token = localStorage.getItem('token');
+    const headers = new HttpHeaders({
+      Authorization: `Bearer ${token}`
+    });
+
+    return this.http.get<Pedido[]>(
+      `${this.pedidosUrl}/pedidos`,
+      { headers }
     );
   }
 
@@ -203,7 +414,6 @@ export class ApiService {
     );
   }
 
-
   // CARRITO
 
   obtenerCarrito(usuarioId: number): Observable<Carrito> {
@@ -245,36 +455,4 @@ export class ApiService {
       `${this.carritoUrl}/carrito/${usuarioId}`
     );
   }
-}
-
-
-export interface Resena {
-  id: string;
-  producto_id: number;
-  usuario_id: number;
-  calificacion: number;
-  comentario: string;
-  fecha: string;
-}
-
-export interface ResenasRespuesta {
-  producto_id: number;
-  promedio: number;
-  total: number;
-  resenas: Resena[];
-}
-
-
-// ENVÍOS
-
-export interface CotizacionEnvio {
-  zona: string;
-  peso_kg: number;
-  costo: number;
-  dias_estimados: number;
-}
-
-export interface CotizacionEnvioRespuesta {
-  mensaje: string;
-  cotizacion: CotizacionEnvio;
 }

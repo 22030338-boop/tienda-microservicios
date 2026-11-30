@@ -35,6 +35,8 @@ PRODUCTOS_API_URL = os.getenv(
     "http://api-productos:8002"
 ).rstrip("/")
 
+INTERNAL_SERVICE_KEY = os.getenv("INTERNAL_SERVICE_KEY", "")
+
 
 # ===== Conexión a MongoDB =====
 cliente = MongoClient(
@@ -147,12 +149,35 @@ def validar_producto(producto_id: int):
     return False, 502, "No se pudo validar el producto."
 
 
+# ===== Consultar nombre del usuario =====
+def obtener_nombre_usuario(usuario_id: int) -> str:
+    nombre_alternativo = f"Cliente #{usuario_id}"
+
+    if not INTERNAL_SERVICE_KEY:
+        return nombre_alternativo
+
+    codigo, datos = solicitar_servicio(
+        f"{USUARIOS_API_URL}/api/usuarios/{usuario_id}/nombre",
+        headers={
+            "X-Internal-Service-Key": INTERNAL_SERVICE_KEY
+        }
+    )
+
+    if codigo == 200 and datos and datos.get("nombre"):
+        return datos["nombre"]
+
+    return nombre_alternativo
+
+
 # ===== Formato de respuesta =====
-def formatear(doc: dict) -> dict:
+def formatear(doc: dict, nombre_usuario: str | None = None) -> dict:
+    usuario_id = doc["usuario_id"]
+
     return {
         "id": str(doc["_id"]),
         "producto_id": doc["producto_id"],
-        "usuario_id": doc["usuario_id"],
+        "usuario_id": usuario_id,
+        "nombre_usuario": nombre_usuario or f"Cliente #{usuario_id}",
         "calificacion": doc["calificacion"],
         "comentario": doc["comentario"],
         "fecha": doc["fecha"].isoformat(),
@@ -237,11 +262,25 @@ def resenas_por_producto(producto_id: int):
         else 0
     )
 
+    # Consultar una sola vez el nombre de cada usuario.
+    nombres_usuarios = {}
+
+    for doc in docs:
+        usuario_id = doc["usuario_id"]
+
+        if usuario_id not in nombres_usuarios:
+            nombres_usuarios[usuario_id] = obtener_nombre_usuario(
+                usuario_id
+            )
+
     return {
         "producto_id": producto_id,
         "promedio": promedio,
         "total": len(docs),
-        "resenas": [formatear(d) for d in docs]
+        "resenas": [
+            formatear(d, nombres_usuarios[d["usuario_id"]])
+            for d in docs
+        ]
     }
 
 
@@ -297,4 +336,7 @@ def crear_resena(
 
     doc["_id"] = resultado.inserted_id
 
-    return formatear(doc)
+    return formatear(
+        doc,
+        obtener_nombre_usuario(usuario_id)
+    )

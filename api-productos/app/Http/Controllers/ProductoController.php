@@ -174,4 +174,112 @@ class ProductoController extends Controller
             'categorias' => $categorias,
         ]);
     }
+
+    // Crear categoría
+    public function crearCategoria(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'nombre' => 'required|string|max:100|unique:categorias,nombre',
+            'descripcion' => 'nullable|string',
+        ], [
+            'nombre.required' => 'El nombre de la categoría es obligatorio.',
+            'nombre.max' => 'El nombre no puede superar los 100 caracteres.',
+            'nombre.unique' => 'Ya existe una categoría con ese nombre.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'error' => 'Datos inválidos.',
+                'detalles' => $validator->errors(),
+            ], 422);
+        }
+
+        $id = DB::table('categorias')->insertGetId([
+            'nombre' => trim($request->nombre),
+            'descripcion' => $request->descripcion,
+        ]);
+
+        return response()->json([
+            'mensaje' => 'Categoría creada correctamente.',
+            'id' => $id,
+        ], 201);
+    }
+
+    // Actualizar categoría
+    public function actualizarCategoria(Request $request, int $id): JsonResponse
+    {
+        $categoria = DB::table('categorias')
+            ->where('id', $id)
+            ->first();
+
+        if (!$categoria) {
+            return response()->json([
+                'error' => 'Categoría no encontrada.',
+            ], 404);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'nombre' => [
+                'required',
+                'string',
+                'max:100',
+                Rule::unique('categorias', 'nombre')->ignore($id),
+            ],
+            'descripcion' => 'nullable|string',
+        ], [
+            'nombre.required' => 'El nombre de la categoría es obligatorio.',
+            'nombre.max' => 'El nombre no puede superar los 100 caracteres.',
+            'nombre.unique' => 'Ya existe otra categoría con ese nombre.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'error' => 'Datos inválidos.',
+                'detalles' => $validator->errors(),
+            ], 422);
+        }
+
+        DB::table('categorias')
+            ->where('id', $id)
+            ->update([
+                'nombre' => trim($request->nombre),
+                'descripcion' => $request->descripcion,
+            ]);
+
+        return response()->json([
+            'mensaje' => 'Categoría actualizada correctamente.',
+        ]);
+    }
+
+    // Eliminar categoría si no tiene productos asociados
+    public function eliminarCategoria(int $id): JsonResponse
+    {
+        $categoria = DB::table('categorias')
+            ->where('id', $id)
+            ->first();
+
+        if (!$categoria) {
+            return response()->json([
+                'error' => 'Categoría no encontrada.',
+            ], 404);
+        }
+
+        $productosAsociados = DB::table('productos')
+            ->where('categoria_id', $id)
+            ->count();
+
+        if ($productosAsociados > 0) {
+            return response()->json([
+                'error' => "No se puede eliminar la categoría porque tiene {$productosAsociados} producto(s) asociado(s).",
+            ], 409);
+        }
+
+        DB::table('categorias')
+            ->where('id', $id)
+            ->delete();
+
+        return response()->json([
+            'mensaje' => 'Categoría eliminada correctamente.',
+        ]);
+    }
 }

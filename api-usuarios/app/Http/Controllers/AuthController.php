@@ -118,6 +118,83 @@ class AuthController extends Controller
             'usuario' => $usuario,
         ]);
     }
+
+    public function listar(Request $request)
+    {
+        $payload = $request->attributes->get('usuario_jwt');
+
+        $actor = DB::table('usuarios')
+            ->select('id', 'rol')
+            ->where('id', $payload->sub)
+            ->first();
+
+        if (!$actor || $actor->rol !== 'administrador') {
+            return response()->json(['error' => 'No autorizado.'], 403);
+        }
+
+        $usuarios = DB::table('usuarios')
+            ->select('id', 'nombre', 'correo', 'rol', 'creado_en')
+            ->where('id', '<>', $actor->id)
+            ->orderBy('id')
+            ->get();
+
+        return response()->json(['usuarios' => $usuarios]);
+    }
+
+    public function actualizarRol(Request $request, int $id)
+    {
+        $payload = $request->attributes->get('usuario_jwt');
+
+        $actor = DB::table('usuarios')
+            ->select('id', 'rol')
+            ->where('id', $payload->sub)
+            ->first();
+
+        if (!$actor || $actor->rol !== 'administrador') {
+            return response()->json(['error' => 'No autorizado.'], 403);
+        }
+
+        if ((int) $actor->id === $id) {
+            return response()->json([
+                'error' => 'No puedes cambiar tu propio rol.'
+            ], 403);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'rol' => ['required', 'string', Rule::in(['cliente', 'administrador'])],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'errores' => $validator->errors(),
+            ], 422);
+        }
+
+        $usuarioExiste = DB::table('usuarios')
+            ->where('id', $id)
+            ->exists();
+
+        if (!$usuarioExiste) {
+            return response()->json([
+                'error' => 'Usuario no encontrado.'
+            ], 404);
+        }
+
+        DB::table('usuarios')
+            ->where('id', $id)
+            ->update(['rol' => $validator->validated()['rol']]);
+
+        $usuario = DB::table('usuarios')
+            ->select('id', 'nombre', 'correo', 'rol')
+            ->where('id', $id)
+            ->first();
+
+        return response()->json([
+            'mensaje' => 'Rol actualizado correctamente.',
+            'usuario' => $usuario,
+        ]);
+    }
+
     public function existencia(Request $request, int $id)
     {
         $claveConfigurada = (string) config('services.internal.service_key');
@@ -148,6 +225,38 @@ class AuthController extends Controller
             'existe' => true,
             'usuario_id' => $id,
         ], 200);
+    }
+
+
+    public function nombreInterno(Request $request, int $id)
+    {
+        $claveConfigurada = (string) config('services.internal.service_key');
+        $claveRecibida = (string) $request->header('X-Internal-Service-Key');
+
+        if (
+            $claveConfigurada === ''
+            || $claveRecibida === ''
+            || !hash_equals($claveConfigurada, $claveRecibida)
+        ) {
+            return response()->json([
+                'error' => 'No autorizado.',
+            ], 401);
+        }
+
+        $usuario = DB::table('usuarios')
+            ->select('nombre')
+            ->where('id', $id)
+            ->first();
+
+        if (!$usuario) {
+            return response()->json([
+                'error' => 'Usuario no encontrado.',
+            ], 404);
+        }
+
+        return response()->json([
+            'nombre' => $usuario->nombre,
+        ]);
     }
 
 }

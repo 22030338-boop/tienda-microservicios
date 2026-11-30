@@ -151,7 +151,7 @@
 <div class="store-layout" *ngIf="autenticado">
 
   <header class="navbar">
-    <a class="store-brand" href="#">
+    <a class="store-brand" href="#" (click)="$event.preventDefault(); volverAlCatalogo()">
       <span class="brand-mark">T</span>
       <span>Tienda Online</span>
     </a>
@@ -159,8 +159,22 @@
     <div class="nav-actions">
       <span class="nav-status">● Sesión activa</span>
 
+      <span class="admin-indicator" *ngIf="esAdministrador">
+        ADMINISTRADOR
+      </span>
+
+      <button
+        *ngIf="esAdministrador"
+        class="admin-nav-button"
+        [class.admin-nav-active]="mostrarPanelAdmin"
+        (click)="mostrarPanelAdmin ? volverAlCatalogo() : abrirPanelAdmin()"
+      >
+        ⚙ Administración
+      </button>
+
       <button
         class="cart-nav-button"
+        *ngIf="!mostrarPanelAdmin"
         (click)="mostrarCarrito = !mostrarCarrito"
       >
         🛒 Mi carrito
@@ -175,7 +189,8 @@
 
   <main class="store-content">
 
-    <section class="store-welcome">
+    <!-- BIENVENIDA -->
+    <section class="store-welcome" *ngIf="!mostrarPanelAdmin">
       <div>
         <span class="form-label">NUESTRO CATÁLOGO</span>
         <h1>Descubre nuestros productos.</h1>
@@ -184,8 +199,762 @@
       <span class="welcome-icon">✦</span>
     </section>
 
+    <!-- PANEL DE ADMINISTRACIÓN -->
+    <ng-container *ngIf="mostrarPanelAdmin && esAdministrador">
+
+      <section class="admin-welcome">
+        <div>
+          <span class="form-label">PANEL ADMINISTRATIVO</span>
+          <h1>Administración de productos</h1>
+          <p>Registra, modifica y retira productos del catálogo.</p>
+        </div>
+        <span class="admin-welcome-icon">⚙</span>
+      </section>
+
+      <nav class="admin-tabs">
+        <button
+          type="button"
+          [class.admin-tab-active]="vistaAdmin === 'productos'"
+          (click)="vistaAdmin = 'productos'"
+        >
+          📦 Productos
+        </button>
+        <button
+          type="button"
+          [class.admin-tab-active]="vistaAdmin === 'usuarios'"
+          (click)="abrirGestionUsuarios()"
+        >
+          👥 Usuarios
+        </button>
+
+        <button
+          type="button"
+          [class.admin-tab-active]="vistaAdmin === 'categorias'"
+          (click)="abrirGestionCategorias()"
+        >
+          🏷️ Categorías
+        </button>
+
+        <button
+          type="button"
+          [class.admin-tab-active]="vistaAdmin === 'pedidos'"
+          (click)="abrirGestionPedidos()"
+        >
+          🧾 Pedidos y envíos
+        </button>
+
+      </nav>
+
+      <ng-container *ngIf="vistaAdmin === 'productos'">
+
+      <div class="admin-toolbar">
+        <div>
+          <h2>Catálogo de productos</h2>
+          <p>{{ productos.length }} productos registrados y disponibles</p>
+        </div>
+
+        <button class="admin-secondary-button" (click)="volverAlCatalogo()">
+          ← Volver a la tienda
+        </button>
+      </div>
+
+      <div class="admin-messages">
+        <p class="admin-success-message" *ngIf="mensajeAdmin">
+          ✓ {{ mensajeAdmin }}
+        </p>
+
+        <p class="admin-error-message" *ngIf="errorAdmin">
+          {{ errorAdmin }}
+        </p>
+      </div>
+
+      <!-- FORMULARIO -->
+      <section class="admin-form-card">
+
+        <div class="admin-form-heading">
+          <div>
+            <span class="form-label">
+              {{ productoEditandoId ? 'MODIFICAR INFORMACIÓN' : 'NUEVO REGISTRO' }}
+            </span>
+            <h3>
+              {{ productoEditandoId ? 'Editar producto' : 'Registrar producto' }}
+            </h3>
+            <p>
+              Completa los datos del producto para actualizar el catálogo.
+            </p>
+          </div>
+
+          <span class="admin-form-icon">
+            {{ productoEditandoId ? '✎' : '+' }}
+          </span>
+        </div>
+
+        <form class="admin-product-form" (ngSubmit)="guardarProducto()">
+
+          <div class="admin-field">
+            <label for="admin-product-name">Nombre del producto *</label>
+            <input
+              id="admin-product-name"
+              type="text"
+              name="adminNombre"
+              [(ngModel)]="formularioProducto.nombre"
+              placeholder="Ej. Laptop Lenovo"
+              maxlength="150"
+              required
+            >
+          </div>
+
+          <div class="admin-field">
+            <label for="admin-product-price">Precio (MXN) *</label>
+            <input
+              id="admin-product-price"
+              type="number"
+              name="adminPrecio"
+              [(ngModel)]="formularioProducto.precio"
+              min="0"
+              step="0.01"
+              placeholder="0.00"
+              required
+            >
+          </div>
+
+          <div class="admin-field admin-field-full">
+            <label for="admin-product-description">Descripción</label>
+            <textarea
+              id="admin-product-description"
+              name="adminDescripcion"
+              [(ngModel)]="formularioProducto.descripcion"
+              rows="3"
+              placeholder="Describe las características del producto..."
+            ></textarea>
+          </div>
+
+          <div class="admin-field">
+            <label for="admin-product-category">Categoría</label>
+            <select
+              id="admin-product-category"
+              name="adminCategoria"
+              [(ngModel)]="formularioProducto.categoria_id"
+            >
+              <option [ngValue]="null">Sin categoría</option>
+              <option
+                *ngFor="let categoria of categorias"
+                [ngValue]="categoria.id"
+              >
+                {{ categoria.nombre }}
+              </option>
+            </select>
+          </div>
+
+          <div class="admin-field">
+            <label for="admin-product-stock">
+              {{ productoEditandoId ? 'Existencias disponibles' : 'Existencias iniciales' }} *
+            </label>
+            <input
+              id="admin-product-stock"
+              type="number"
+              name="adminExistencias"
+              [(ngModel)]="existenciasProducto"
+              min="0"
+              step="1"
+              placeholder="Ej. 25"
+              required
+            >
+            <small>Indica la cantidad de unidades disponibles en inventario.</small>
+          </div>
+
+          <div class="admin-form-actions">
+            <button
+              class="admin-save-button"
+              type="submit"
+              [disabled]="cargandoAdmin"
+            >
+              {{
+                cargandoAdmin
+                  ? 'Guardando...'
+                  : productoEditandoId
+                    ? 'Guardar cambios'
+                    : 'Registrar producto'
+              }}
+            </button>
+
+            <button
+              *ngIf="productoEditandoId"
+              class="admin-cancel-button"
+              type="button"
+              (click)="cancelarEdicionProducto()"
+              [disabled]="cargandoAdmin"
+            >
+              Cancelar edición
+            </button>
+
+            <button
+              *ngIf="!productoEditandoId"
+              class="admin-cancel-button"
+              type="button"
+              (click)="nuevoProducto()"
+              [disabled]="cargandoAdmin"
+            >
+              Limpiar
+            </button>
+          </div>
+
+        </form>
+      </section>
+
+      <!-- LISTADO ADMINISTRATIVO -->
+      <section class="admin-list-section">
+
+        <div class="admin-list-heading">
+          <div>
+            <h3>Productos disponibles</h3>
+            <p>Administra los productos registrados en la tienda.</p>
+          </div>
+
+          <button
+            class="admin-secondary-button"
+            (click)="cargarProductos(); cargarCategorias()"
+          >
+            ↻ Actualizar
+          </button>
+        </div>
+
+        <div class="admin-products-table-wrapper" *ngIf="productos.length > 0">
+          <table class="admin-products-table">
+            <thead>
+              <tr>
+                <th>Producto</th>
+                <th>Categoría</th>
+                <th>Precio</th>
+                <th>Existencias</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              <tr *ngFor="let producto of productos">
+                <td>
+                  <strong>{{ producto.nombre }}</strong>
+                  <small>{{ producto.descripcion }}</small>
+                </td>
+
+                <td>{{ producto.categoria || 'Sin categoría' }}</td>
+
+                <td class="admin-price">
+                  {{ producto.precio | currency:'MXN':'symbol':'1.2-2' }}
+                </td>
+
+                <td>
+                  <span
+                    class="admin-stock"
+                    [class.admin-stock-empty]="producto.stock === 0"
+                  >
+                    {{ producto.stock }}
+                  </span>
+                </td>
+
+                <td>
+                  <div class="admin-row-actions">
+                    <button
+                      class="admin-edit-button"
+                      (click)="editarProducto(producto)"
+                      [disabled]="cargandoAdmin"
+                    >
+                      Editar
+                    </button>
+
+                    <button
+                      class="admin-delete-button"
+                      (click)="eliminarProducto(producto)"
+                      [disabled]="cargandoAdmin"
+                    >
+                      Retirar
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="admin-empty-state" *ngIf="productos.length === 0">
+          <span>📦</span>
+          <h3>No hay productos disponibles</h3>
+          <p>Registra un producto usando el formulario superior.</p>
+        </div>
+
+      </section>
+
+      </ng-container>
+
+      <ng-container *ngIf="vistaAdmin === 'usuarios'">
+        <div class="admin-toolbar">
+          <div>
+            <h2>Usuarios registrados</h2>
+            <p>{{ usuariosAdmin.length }} cuentas disponibles para administrar</p>
+          </div>
+
+          <button
+            class="admin-secondary-button"
+            type="button"
+            (click)="cargarUsuarios()"
+            [disabled]="cargandoUsuarios"
+          >
+            ↻ Actualizar
+          </button>
+        </div>
+
+        <div class="admin-messages">
+          <p class="admin-success-message" *ngIf="mensajeUsuarios">
+            ✓ {{ mensajeUsuarios }}
+          </p>
+          <p class="admin-error-message" *ngIf="errorUsuarios">
+            {{ errorUsuarios }}
+          </p>
+        </div>
+
+        <div class="admin-empty-state" *ngIf="cargandoUsuarios">
+          <p>Cargando usuarios...</p>
+        </div>
+
+        <section class="admin-list-section" *ngIf="!cargandoUsuarios">
+          <div class="admin-users-table-wrapper" *ngIf="usuariosAdmin.length > 0">
+            <table class="admin-products-table">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Correo electrónico</th>
+                  <th>Rol actual</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let usuarioAdmin of usuariosAdmin">
+                  <td><strong>{{ usuarioAdmin.nombre }}</strong></td>
+                  <td>{{ usuarioAdmin.correo }}</td>
+                  <td>
+                    <span
+                      class="admin-user-role"
+                      [class.admin-user-role-admin]="usuarioAdmin.rol === 'administrador'"
+                    >
+                      {{ usuarioAdmin.rol }}
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      class="admin-edit-button"
+                      (click)="cambiarRolUsuario(usuarioAdmin)"
+                      [disabled]="cargandoUsuarios"
+                    >
+                      {{ usuarioAdmin.rol === 'administrador'
+                        ? 'Hacer cliente'
+                        : 'Hacer administrador' }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="admin-empty-state" *ngIf="usuariosAdmin.length === 0">
+            <span>👥</span>
+            <h3>No hay otros usuarios registrados</h3>
+            <p>Las cuentas distintas a la tuya aparecerán aquí.</p>
+          </div>
+        </section>
+      </ng-container>
+
+      <ng-container *ngIf="vistaAdmin === 'categorias'">
+
+        <div class="admin-toolbar">
+          <div>
+            <h2>Administración de categorías</h2>
+            <p>{{ categorias.length }} categorías registradas</p>
+          </div>
+
+          <button
+            class="admin-secondary-button"
+            type="button"
+            (click)="cargarCategorias()"
+            [disabled]="cargandoCategorias"
+          >
+            ↻ Actualizar
+          </button>
+        </div>
+
+        <div class="admin-messages">
+          <p class="admin-success-message" *ngIf="mensajeCategorias">
+            ✓ {{ mensajeCategorias }}
+          </p>
+          <p class="admin-error-message" *ngIf="errorCategorias">
+            {{ errorCategorias }}
+          </p>
+        </div>
+
+        <section class="admin-form-card">
+          <div class="admin-form-heading">
+            <div>
+              <h3>{{ categoriaEditandoId ? 'Editar categoría' : 'Registrar nueva categoría' }}</h3>
+              <p>Define el nombre y la descripción de la categoría.</p>
+            </div>
+            <span class="admin-form-icon">🏷️</span>
+          </div>
+
+          <form class="admin-product-form" (ngSubmit)="guardarCategoria()">
+            <div class="admin-field admin-field-full">
+              <label for="nombreCategoria">Nombre de la categoría</label>
+              <input
+                id="nombreCategoria"
+                type="text"
+                name="nombreCategoria"
+                [(ngModel)]="formularioCategoria.nombre"
+                maxlength="100"
+                placeholder="Ej. Periféricos"
+                required
+              />
+            </div>
+
+            <div class="admin-field admin-field-full">
+              <label for="descripcionCategoria">Descripción</label>
+              <textarea
+                id="descripcionCategoria"
+                name="descripcionCategoria"
+                [(ngModel)]="formularioCategoria.descripcion"
+                rows="3"
+                placeholder="Describe los productos que pertenecen a esta categoría."
+              ></textarea>
+            </div>
+
+            <div class="admin-form-actions">
+              <button
+                class="admin-save-button"
+                type="submit"
+                [disabled]="cargandoCategorias"
+              >
+                {{ cargandoCategorias ? 'Guardando...' : (categoriaEditandoId ? 'Guardar cambios' : 'Crear categoría') }}
+              </button>
+
+              <button
+                *ngIf="categoriaEditandoId"
+                class="admin-cancel-button"
+                type="button"
+                (click)="cancelarEdicionCategoria()"
+                [disabled]="cargandoCategorias"
+              >
+                Cancelar edición
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section class="admin-list-section">
+          <div class="admin-list-heading">
+            <div>
+              <h3>Categorías existentes</h3>
+              <p>Administra las categorías disponibles para el catálogo.</p>
+            </div>
+          </div>
+
+          <div class="admin-empty-state" *ngIf="cargandoCategorias">
+            <p>Cargando categorías...</p>
+          </div>
+
+          <div
+            class="admin-products-table-wrapper"
+            *ngIf="!cargandoCategorias && categorias.length > 0"
+          >
+            <table class="admin-products-table">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Descripción</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let categoria of categorias">
+                  <td><strong>{{ categoria.nombre }}</strong></td>
+                  <td>{{ categoria.descripcion || 'Sin descripción' }}</td>
+                  <td>
+                    <button
+                      type="button"
+                      class="admin-edit-button"
+                      (click)="editarCategoria(categoria)"
+                      [disabled]="cargandoCategorias"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      class="admin-delete-button"
+                      (click)="eliminarCategoria(categoria)"
+                      [disabled]="cargandoCategorias"
+                    >
+                      Eliminar
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div
+            class="admin-empty-state"
+            *ngIf="!cargandoCategorias && categorias.length === 0"
+          >
+            <span>🏷️</span>
+            <h3>No hay categorías registradas</h3>
+            <p>Agrega la primera categoría utilizando el formulario.</p>
+          </div>
+        </section>
+
+      </ng-container>
+
+      <!-- ADMINISTRACIÓN DE PEDIDOS Y ENVÍOS -->
+      <ng-container *ngIf="vistaAdmin === 'pedidos'">
+
+        <div class="admin-toolbar">
+          <div>
+            <h2>Pedidos y envíos</h2>
+            <p>
+              {{ pedidosAdmin.length }} pedidos registrados ·
+              {{ enviosAdmin.length }} envíos relacionados.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            class="admin-secondary-button"
+            (click)="cargarPedidosAdmin(); cargarEnviosAdmin()"
+            [disabled]="cargandoPedidos || cargandoEnvios || envioActualizandoId !== null"
+          >
+            ↻ Actualizar
+          </button>
+        </div>
+
+        <div class="admin-messages">
+          <p class="admin-success-message" *ngIf="mensajeEnvios">
+            ✓ {{ mensajeEnvios }}
+          </p>
+          <p class="admin-error-message" *ngIf="errorPedidos">
+            {{ errorPedidos }}
+          </p>
+          <p class="admin-error-message" *ngIf="errorEnvios">
+            {{ errorEnvios }}
+          </p>
+        </div>
+
+        <div
+          class="admin-empty-state"
+          *ngIf="cargandoPedidos || cargandoEnvios"
+        >
+          <p>Cargando pedidos y envíos...</p>
+        </div>
+
+        <section
+          class="admin-list-section"
+          *ngIf="!cargandoPedidos && !cargandoEnvios"
+        >
+
+          <div
+            class="admin-products-table-wrapper"
+            *ngIf="pedidosAdmin.length > 0"
+          >
+            <table class="admin-products-table">
+              <thead>
+                <tr>
+                  <th>Pedido</th>
+                  <th>Usuario</th>
+                  <th>Fecha</th>
+                  <th>Productos</th>
+                  <th>Total</th>
+                  <th>Estado pedido</th>
+                  <th>Envío / destinatario</th>
+                  <th>Seguimiento</th>
+                  <th>Estado envío</th>
+                  <th>Actualizar envío</th>
+                  <th>Detalle</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                <tr *ngFor="let pedido of pedidosAdmin">
+                  <td><strong>#{{ pedido.id }}</strong></td>
+                  <td>Usuario #{{ pedido.usuario_id }}</td>
+                  <td>{{ pedido.fecha | date:'short' }}</td>
+                  <td>{{ pedido.productos.length }}</td>
+                  <td>
+                    {{ pedido.total | currency:'MXN':'symbol':'1.2-2' }}
+                  </td>
+                  <td>
+                    <span class="admin-user-role">{{ pedido.estado }}</span>
+                  </td>
+
+                  <ng-container
+                    *ngIf="obtenerEnvioPedido(pedido.id) as envio; else pedidoSinEnvio"
+                  >
+                    <td>
+                      {{ envio.destinatario }}
+                      <small>{{ envio.direccion }}, {{ envio.ciudad }}</small>
+                    </td>
+                    <td>
+                      <strong>{{ envio.numero_seguimiento || 'Sin guía' }}</strong>
+                      <small>
+                        {{ envio.fecha_estimada_entrega
+                          ? (envio.fecha_estimada_entrega | date:'mediumDate')
+                          : 'Sin fecha estimada' }}
+                      </small>
+                    </td>
+                    <td>
+                      <span class="admin-user-role">{{ envio.estado }}</span>
+                    </td>
+                    <td>
+                      <select
+                        class="admin-form-input"
+                        [ngModel]="envio.estado"
+                        (ngModelChange)="actualizarEstadoEnvio(envio, $event)"
+                        [disabled]="
+                          envioActualizandoId !== null ||
+                          estadosSiguientesEnvio(envio.estado).length === 0
+                        "
+                      >
+                        <option [ngValue]="envio.estado">{{ envio.estado }}</option>
+                        <option
+                          *ngFor="let siguiente of estadosSiguientesEnvio(envio.estado)"
+                          [ngValue]="siguiente"
+                        >
+                          {{ siguiente }}
+                        </option>
+                      </select>
+                      <small *ngIf="envioActualizandoId === envio.id">
+                        Actualizando...
+                      </small>
+                    </td>
+                  </ng-container>
+
+                  <ng-template #pedidoSinEnvio>
+                    <td colspan="4">
+                      <span class="admin-user-role">Sin envío registrado</span>
+                    </td>
+                  </ng-template>
+
+                  <td>
+                    <button
+                      type="button"
+                      class="admin-edit-button"
+                      (click)="verDetallePedidoAdmin(pedido)"
+                    >
+                      {{ pedidoSeleccionadoAdmin?.id === pedido.id
+                        ? 'Ocultar'
+                        : 'Ver detalle' }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div
+            class="admin-empty-state"
+            *ngIf="pedidosAdmin.length === 0"
+          >
+            <span>🧾</span>
+            <h3>No hay pedidos registrados</h3>
+            <p>Cuando los clientes realicen compras, aparecerán aquí.</p>
+          </div>
+
+        </section>
+
+        <section
+          class="admin-form-card"
+          *ngIf="pedidoSeleccionadoAdmin as pedido"
+        >
+          <div class="admin-form-heading">
+            <div>
+              <h3>Detalle del pedido #{{ pedido.id }}</h3>
+              <p>
+                Usuario #{{ pedido.usuario_id }} ·
+                {{ pedido.fecha | date:'medium' }}
+              </p>
+            </div>
+          </div>
+
+          <div class="admin-products-table-wrapper">
+            <table class="admin-products-table">
+              <thead>
+                <tr>
+                  <th>Producto</th>
+                  <th>Cantidad</th>
+                  <th>Precio unitario</th>
+                  <th>Subtotal</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                <tr *ngFor="let producto of pedido.productos">
+                  <td>{{ producto.nombre }}</td>
+                  <td>{{ producto.cantidad }}</td>
+                  <td>
+                    {{ producto.precio | currency:'MXN':'symbol':'1.2-2' }}
+                  </td>
+                  <td>
+                    {{
+                      producto.precio * producto.cantidad
+                        | currency:'MXN':'symbol':'1.2-2'
+                    }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="admin-list-heading">
+            <div>
+              <p>
+                Subtotal:
+                <strong>
+                  {{ pedido.subtotal | currency:'MXN':'symbol':'1.2-2' }}
+                </strong>
+              </p>
+              <p>
+                Costo de envío:
+                <strong>
+                  {{ pedido.costo_envio | currency:'MXN':'symbol':'1.2-2' }}
+                </strong>
+              </p>
+              <h3>
+                Total:
+                {{ pedido.total | currency:'MXN':'symbol':'1.2-2' }}
+              </h3>
+              <p>Estado actual: <strong>{{ pedido.estado }}</strong></p>
+
+              <ng-container
+                *ngIf="obtenerEnvioPedido(pedido.id) as envioDetalle"
+              >
+                <p>
+                  Guía de seguimiento:
+                  <strong>{{ envioDetalle.numero_seguimiento || 'Sin guía' }}</strong>
+                </p>
+                <p>
+                  Estado del envío:
+                  <strong>{{ envioDetalle.estado }}</strong>
+                </p>
+                <p>
+                  Destino:
+                  <strong>{{ envioDetalle.direccion }}, {{ envioDetalle.ciudad }}</strong>
+                </p>
+              </ng-container>
+            </div>
+          </div>
+        </section>
+
+      </ng-container>
+
+    </ng-container>
+
     <!-- CATÁLOGO -->
-    <ng-container *ngIf="!mostrarCarrito">
+    <ng-container *ngIf="!mostrarCarrito && !mostrarPanelAdmin">
 
       <div class="catalog-heading">
         <div>
@@ -273,7 +1042,7 @@
     </ng-container>
 
     <!-- CARRITO -->
-    <section class="cart-section" *ngIf="mostrarCarrito">
+    <section class="cart-section" *ngIf="mostrarCarrito && !mostrarPanelAdmin">
 
       <div class="catalog-heading">
         <div>
@@ -354,7 +1123,6 @@
           </article>
 
         </div>
-
 
         <!-- COTIZACIÓN DE ENVÍO -->
         <section class="shipping-checkout">
@@ -605,11 +1373,10 @@
 
   </main>
 
-
   <!-- DETALLE DEL PRODUCTO Y RESEÑAS -->
   <div
     class="modal-overlay"
-    *ngIf="productoSeleccionado"
+    *ngIf="productoSeleccionado && !mostrarPanelAdmin"
     (click)="cerrarDetalle()"
   >
     <section
@@ -672,7 +1439,7 @@
           <p>{{ resena.comentario }}</p>
 
           <small>
-            Cliente #{{ resena.usuario_id }} ·
+            {{ resena.nombre_usuario || ('Cliente #' + resena.usuario_id) }} ·
             {{ resena.fecha | date:'dd/MM/yyyy' }}
           </small>
         </article>

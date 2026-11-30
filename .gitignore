@@ -48,3 +48,7 @@ logs/
 # Archivos temporales
 *.tmp
 *.swp
+
+# Respaldos locales y archivos de recuperación
+backups/
+*.bak*

@@ -22,7 +22,7 @@ public class PagoController {
             Set.of("tarjeta", "paypal", "transferencia", "oxxo");
 
     private static final BigDecimal LIMITE_APROBACION =
-            new BigDecimal("50000");
+            new BigDecimal("500000");
 
     private static final String MOTIVO_RECHAZO =
             "Monto excede el límite permitido por la pasarela";

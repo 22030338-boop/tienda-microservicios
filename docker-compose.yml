@@ -127,6 +127,7 @@ services:
       DB_USER: envios_user
       DB_PASSWORD: ${ENVIOS_DB_PASSWORD}
       API_PEDIDOS_URL: http://api-pedidos:8006
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
     depends_on:
       postgres:
         condition: service_healthy
@@ -229,6 +230,7 @@ services:
       MONGO_PASSWORD: ${RESENAS_DB_PASSWORD}
       USUARIOS_API_URL: http://api-usuarios:8001
       PRODUCTOS_API_URL: http://api-productos:8002
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
 
     depends_on:
       mongodb:

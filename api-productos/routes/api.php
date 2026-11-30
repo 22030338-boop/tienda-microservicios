@@ -12,3 +12,6 @@ Route::put('/productos/{id}', [ProductoController::class, 'actualizar']);
 Route::delete('/productos/{id}', [ProductoController::class, 'eliminar']);
 
 Route::get('/categorias', [ProductoController::class, 'categorias']);
+Route::post('/categorias', [ProductoController::class, 'crearCategoria']);
+Route::put('/categorias/{id}', [ProductoController::class, 'actualizarCategoria']);
+Route::delete('/categorias/{id}', [ProductoController::class, 'eliminarCategoria']);

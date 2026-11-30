@@ -166,9 +166,16 @@ def crear_envio(datos: CrearEnvioRequest):
                         ciudad,
                         costo,
                         numero_seguimiento,
-                        estado
+                        estado,
+                        zona,
+                        peso_kg,
+                        dias_estimados,
+                        fecha_estimada_entrega
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, 'pendiente')
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s,
+                        'pendiente', %s, %s, %s, %s
+                    )
                     RETURNING *;
                     """,
                     (
@@ -178,6 +185,10 @@ def crear_envio(datos: CrearEnvioRequest):
                         datos.ciudad,
                         cotizacion["costo"],
                         numero_seguimiento,
+                        datos.zona,
+                        datos.peso_kg,
+                        cotizacion["dias_estimados"],
+                        fecha_estimada,
                     ),
                 )
 
@@ -205,6 +216,22 @@ def crear_envio(datos: CrearEnvioRequest):
             status_code=500,
             detail="No se pudo registrar el envío",
         )
+
+
+@app.get("/api/envios")
+def listar_envios():
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT *
+                FROM envios
+                ORDER BY creado_en DESC, id DESC
+                """
+            )
+            envios = cursor.fetchall()
+
+    return {"envios": envios}
 
 
 @app.get("/api/envios/{envio_id}")
@@ -287,6 +314,61 @@ def rastrear_envio(numero_seguimiento: str):
     }
 
 
+
+def sincronizar_pedido_interno(pedido_id: int, nuevo_estado: str) -> None:
+    """Sincroniza el pedido mediante una ruta autenticada de servicio."""
+    clave = os.getenv("INTERNAL_SERVICE_KEY", "")
+
+    if not clave:
+        raise HTTPException(
+            status_code=503,
+            detail="La clave interna de comunicación no está configurada",
+        )
+
+    url_base = os.getenv(
+        "API_PEDIDOS_URL",
+        "http://api-pedidos:8006",
+    ).rstrip("/")
+
+    url = f"{url_base}/api/pedidos/{pedido_id}/estado-interno"
+    cuerpo = json.dumps({"estado": nuevo_estado}).encode("utf-8")
+
+    solicitud = Request(
+        url,
+        data=cuerpo,
+        headers={
+            "Content-Type": "application/json",
+            "X-Internal-Service-Key": clave,
+        },
+        method="PATCH",
+    )
+
+    try:
+        with urlopen(solicitud, timeout=20) as respuesta:
+            resultado = json.loads(respuesta.read().decode("utf-8"))
+
+            if respuesta.status < 200 or respuesta.status >= 300:
+                raise HTTPException(
+                    status_code=502,
+                    detail="La API de pedidos rechazó la sincronización",
+                )
+
+            return resultado
+
+    except HTTPError as error:
+        detalle = error.read().decode("utf-8", errors="replace")
+        raise HTTPException(
+            status_code=502,
+            detail=f"No se pudo sincronizar el pedido: {detalle[:500]}",
+        )
+
+    except (URLError, TimeoutError, json.JSONDecodeError) as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"No se pudo comunicar con la API de pedidos: {error}",
+        )
+
+
 @app.put("/api/envios/{envio_id}/estado")
 def actualizar_estado(
     envio_id: int,
@@ -306,7 +388,7 @@ def actualizar_estado(
 
             cursor.execute(
                 """
-                SELECT estado FROM envios
+                SELECT estado, pedido_id FROM envios
                 WHERE id = %s
                 FOR UPDATE
                 """,
@@ -335,6 +417,20 @@ def actualizar_estado(
                         f"No se permite cambiar de "
                         f"{estado_actual} a {datos.estado}"
                     ),
+                )
+
+            # Sincronizar el pedido antes de confirmar el nuevo estado
+            # local del envío. La ruta interna es idempotente ante reintentos
+            # porque API-PEDIDOS valida las transiciones y las reservas.
+            if datos.estado == "en_transito":
+                sincronizar_pedido_interno(
+                    envio_actual["pedido_id"],
+                    "enviado",
+                )
+            elif datos.estado == "cancelado":
+                sincronizar_pedido_interno(
+                    envio_actual["pedido_id"],
+                    "cancelado",
                 )
 
             cursor.execute(
