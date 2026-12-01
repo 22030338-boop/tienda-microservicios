@@ -52,3 +52,6 @@ logs/
 # Respaldos locales y archivos de recuperación
 backups/
 *.bak*
+
+# Configuración local de Kubernetes (ConfigMaps y Secrets)
+configuracion-local/
