@@ -1296,7 +1296,7 @@
               type="button"
               class="primary-button"
               (click)="procesarCompra()"
-              [disabled]="procesandoCompra || !cotizacionEnvio || !carrito?.productos?.length"
+              [disabled]="procesandoCompra || (!pedidoPagadoPendienteEnvioId && (!cotizacionEnvio || !carrito?.productos?.length))"
             >
               {{
                 procesandoCompra

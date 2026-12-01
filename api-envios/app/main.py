@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,6 +18,9 @@ from app.schemas import (
     CotizacionRequest,
     CrearEnvioRequest,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 API_PEDIDOS_URL = os.getenv(
@@ -212,6 +216,10 @@ def crear_envio(datos: CrearEnvioRequest):
         )
 
     except Exception:
+        logger.exception(
+            "Error al registrar envío para pedido_id=%s",
+            datos.pedido_id,
+        )
         raise HTTPException(
             status_code=500,
             detail="No se pudo registrar el envío",

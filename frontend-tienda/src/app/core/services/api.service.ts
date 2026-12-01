@@ -141,14 +141,14 @@ export interface Envio {
 })
 export class ApiService {
 
-  private readonly usuariosUrl = 'http://localhost:8001/api';
-  private readonly productosUrl = 'http://localhost:8002/api';
-  private readonly inventarioUrl = 'http://localhost:8004/api';
-  private readonly carritoUrl = 'http://localhost:8005/api';
-  private readonly resenasUrl = 'http://localhost:8008/api';
-  private readonly enviosUrl = 'http://localhost:8003/api';
-  private readonly pedidosUrl = 'http://localhost:8006/api';
-  private readonly pagosUrl = 'http://localhost:8007/api';
+  private readonly usuariosUrl = '/api';
+  private readonly productosUrl = '/api';
+  private readonly inventarioUrl = '/api';
+  private readonly carritoUrl = '/api';
+  private readonly resenasUrl = '/api';
+  private readonly enviosUrl = '/api';
+  private readonly pedidosUrl = '/api';
+  private readonly pagosUrl = '/api';
 
   constructor(private http: HttpClient) {}
 
@@ -370,6 +370,14 @@ export class ApiService {
 
   // ENVÍO DEL PEDIDO
 
+  obtenerEnvioPorPedido(
+    pedidoId: number
+  ): Observable<{ envio: Envio }> {
+    return this.http.get<{ envio: Envio }>(
+      `${this.enviosUrl}/envios/pedido/${pedidoId}`
+    );
+  }
+
   crearEnvio(datos: {
     pedido_id: number;
     destinatario: string;
@@ -377,8 +385,8 @@ export class ApiService {
     ciudad: string;
     zona: 'local' | 'regional' | 'nacional';
     peso_kg: number;
-  }): Observable<any> {
-    return this.http.post(
+  }): Observable<{ mensaje: string; envio: Envio }> {
+    return this.http.post<{ mensaje: string; envio: Envio }>(
       `${this.enviosUrl}/envios`,
       datos
     );

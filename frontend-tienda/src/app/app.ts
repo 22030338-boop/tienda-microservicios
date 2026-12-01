@@ -144,6 +144,57 @@ export class App implements OnInit {
     return this.usuario?.rol === 'administrador';
   }
 
+  private clavePedidoPagadoPendienteEnvio(): string | null {
+    if (!this.usuario) return null;
+
+    return `tienda_pedido_pagado_pendiente_envio_${this.usuario.id}`;
+  }
+
+  private guardarPedidoPagadoPendienteEnvio(): void {
+    const clave = this.clavePedidoPagadoPendienteEnvio();
+
+    if (!clave || !this.pedidoPagadoPendienteEnvioId) return;
+
+    localStorage.setItem(
+      clave,
+      String(this.pedidoPagadoPendienteEnvioId)
+    );
+  }
+
+  private restaurarPedidoPagadoPendienteEnvio(): void {
+    const clave = this.clavePedidoPagadoPendienteEnvio();
+
+    this.pedidoPagadoPendienteEnvioId = null;
+
+    if (!clave) return;
+
+    const guardado = localStorage.getItem(clave);
+
+    if (!guardado) return;
+
+    const pedidoId = Number(guardado);
+
+    if (!Number.isSafeInteger(pedidoId) || pedidoId <= 0) {
+      localStorage.removeItem(clave);
+      return;
+    }
+
+    this.pedidoPagadoPendienteEnvioId = pedidoId;
+    this.mensajeCompra =
+      `El pedido #${pedidoId} ya está pagado. ` +
+      'Vamos a verificar su envío antes de realizar otra operación.';
+  }
+
+  private limpiarPedidoPagadoPendienteEnvio(): void {
+    const clave = this.clavePedidoPagadoPendienteEnvio();
+
+    if (clave) {
+      localStorage.removeItem(clave);
+    }
+
+    this.pedidoPagadoPendienteEnvioId = null;
+  }
+
   ngOnInit(): void {
     const token = localStorage.getItem('token');
     const usuarioGuardado = localStorage.getItem('usuario');
@@ -152,6 +203,7 @@ export class App implements OnInit {
       try {
         this.usuario = JSON.parse(usuarioGuardado);
         this.autenticado = true;
+        this.restaurarPedidoPagadoPendienteEnvio();
 
         this.cargarProductos();
         this.cargarCarrito();
@@ -180,6 +232,7 @@ export class App implements OnInit {
         this.usuario = respuesta.usuario;
         this.autenticado = true;
         this.cargando = false;
+        this.restaurarPedidoPagadoPendienteEnvio();
 
         this.cargarProductos();
         this.cargarCarrito();
@@ -469,6 +522,15 @@ export class App implements OnInit {
       return;
     }
 
+    // Un pedido pagado pendiente se recupera antes de validar
+    // carrito, cotización o datos de entrega.
+    if (this.pedidoPagadoPendienteEnvioId) {
+      this.procesandoCompra = true;
+      this.actualizarVista();
+      this.registrarEnvioPendiente();
+      return;
+    }
+
     if (!this.carrito || this.carrito.productos.length === 0) {
       this.errorCompra = 'Tu carrito está vacío.';
       this.actualizarVista();
@@ -494,20 +556,13 @@ export class App implements OnInit {
     this.procesandoCompra = true;
     this.actualizarVista();
 
-    // Si el pedido ya está pagado, reintentar solamente el envío.
-    if (this.pedidoPagadoPendienteEnvioId) {
-      this.registrarEnvioPendiente();
-      return;
-    }
-
-    // Si el pedido existe pero el pago fue rechazado o falló,
-    // reintentar el pago sin crear otro pedido.
+    // Si existe un pedido pendiente de pago, no crear otro pedido.
     if (this.pedidoPendientePagoId) {
       this.pagarPedidoPendiente();
       return;
     }
 
-    // Crear un pedido nuevo.
+    // Crear un pedido nuevo solamente si no hay uno pendiente.
     this.api.crearPedido(
       this.usuario.id,
       this.direccionEnvio.trim(),
@@ -570,6 +625,7 @@ export class App implements OnInit {
 
         this.pedidoPendientePagoId = null;
         this.pedidoPagadoPendienteEnvioId = pedidoId;
+        this.guardarPedidoPagadoPendienteEnvio();
 
         this.registrarEnvioPendiente();
       },
@@ -586,8 +642,67 @@ export class App implements OnInit {
   private registrarEnvioPendiente(): void {
     const pedidoId = this.pedidoPagadoPendienteEnvioId;
 
-    if (!pedidoId || !this.cotizacionEnvio) {
+    if (!pedidoId) {
       this.procesandoCompra = false;
+      this.actualizarVista();
+      return;
+    }
+
+    // Primero verificar si el envío ya fue creado anteriormente.
+    this.api.obtenerEnvioPorPedido(pedidoId).subscribe({
+      next: (respuesta) => {
+        if (!respuesta?.envio) {
+          this.procesandoCompra = false;
+          this.errorCompra =
+            'La consulta no devolvió información del envío. ' +
+            'No se intentó crear otro registro.';
+          this.actualizarVista();
+          return;
+        }
+
+        this.finalizarEnvioPedido(respuesta.envio, pedidoId);
+      },
+      error: (err) => {
+        if (err.status === 404) {
+          // Solo un 404 permite continuar al intento de registro.
+          this.crearEnvioPendiente(pedidoId);
+          return;
+        }
+
+        this.procesandoCompra = false;
+        this.errorCompra =
+          err.error?.detail ||
+          err.error?.error ||
+          'No se pudo verificar si el envío ya existe. ' +
+          'No se intentó crear otro registro.';
+        this.actualizarVista();
+      }
+    });
+  }
+
+  private crearEnvioPendiente(pedidoId: number): void {
+    if (
+      this.destinatarioEnvio.trim().length < 2 ||
+      this.direccionEnvio.trim().length < 5 ||
+      this.ciudadEnvio.trim().length < 2
+    ) {
+      this.procesandoCompra = false;
+      this.errorCompra =
+        'El pedido ya está pagado, pero no existe un envío registrado. ' +
+        'Completa nuevamente el destinatario, la dirección y la ciudad ' +
+        'para poder registrar el envío. No necesitas volver a pagar.';
+      this.actualizarVista();
+      return;
+    }
+
+    if (
+      !Number.isFinite(this.pesoPaquete) ||
+      this.pesoPaquete <= 0 ||
+      this.pesoPaquete > 100
+    ) {
+      this.procesandoCompra = false;
+      this.errorCompra =
+        'Indica un peso válido, mayor que 0 y no superior a 100 kg.';
       this.actualizarVista();
       return;
     }
@@ -601,53 +716,94 @@ export class App implements OnInit {
       peso_kg: this.pesoPaquete
     }).subscribe({
       next: (respuesta) => {
-        const envio = respuesta.envio;
+        if (!respuesta?.envio) {
+          this.procesandoCompra = false;
+          this.errorCompra =
+            'El servidor respondió sin los datos del envío. ' +
+            'Verifica el pedido antes de volver a intentarlo.';
+          this.actualizarVista();
+          return;
+        }
 
-        this.numeroSeguimiento =
-          envio?.numero_seguimiento || '';
+        this.finalizarEnvioPedido(respuesta.envio, pedidoId);
+      },
+      error: (err) => {
+        if (err.status === 409) {
+          // Puede existir un envío creado por una petición anterior.
+          // Consultar una vez; nunca repetir el POST automáticamente.
+          this.api.obtenerEnvioPorPedido(pedidoId).subscribe({
+            next: (respuesta) => {
+              if (respuesta?.envio) {
+                this.finalizarEnvioPedido(respuesta.envio, pedidoId);
+                return;
+              }
 
-        this.fechaEntregaEstimada =
-          envio?.fecha_estimada_entrega || '';
-
-        this.pedidoPagadoPendienteEnvioId = null;
-        this.procesandoCompra = false;
-
-        this.mensajeCompra =
-          `¡Compra completada! Pedido #${pedidoId}. ` +
-          `Número de seguimiento: ${this.numeroSeguimiento || 'registrado'}.`;
-
-        // Vaciar el carrito después de registrar el envío.
-        if (this.usuario) {
-          this.api.vaciarCarrito(this.usuario.id).subscribe({
-            next: () => {
-              this.carrito = {
-                usuario_id: this.usuario!.id,
-                productos: [],
-                total: 0
-              };
-              this.cotizacionEnvio = null;
+              this.procesandoCompra = false;
+              this.errorCompra =
+                'El servidor indicó un conflicto, pero no devolvió el envío. ' +
+                'El pedido sigue marcado para revisión; no se repitió el registro.';
               this.actualizarVista();
             },
             error: () => {
+              this.procesandoCompra = false;
               this.errorCompra =
-                'El pedido y el envío se registraron, pero no se pudo vaciar el carrito.';
+                'El servidor indicó que el envío podría existir, pero no fue ' +
+                'posible recuperarlo. No se repitió el registro.';
               this.actualizarVista();
             }
           });
+          return;
         }
 
-        this.actualizarVista();
-      },
-      error: (err) => {
         this.procesandoCompra = false;
         this.errorCompra =
           err.error?.detail ||
           err.error?.error ||
-          'El pago fue aprobado, pero no se pudo registrar el envío. ' +
-          'Puedes reintentar sin volver a pagar.';
+          'El pedido está pagado, pero no se pudo registrar el envío. ' +
+          'Puedes verificarlo nuevamente sin volver a pagar.';
         this.actualizarVista();
       }
     });
+  }
+
+  private finalizarEnvioPedido(envio: Envio, pedidoId: number): void {
+    this.numeroSeguimiento = envio.numero_seguimiento || '';
+    this.fechaEntregaEstimada = envio.fecha_estimada_entrega || '';
+
+    this.limpiarPedidoPagadoPendienteEnvio();
+    this.procesandoCompra = false;
+
+    this.mensajeCompra =
+      `¡Compra completada! Pedido #${pedidoId}. ` +
+      `Número de seguimiento: ${this.numeroSeguimiento || 'registrado'}.`;
+
+    // Mantener el comportamiento anterior: vaciar el carrito
+    // únicamente después de confirmar que el envío existe.
+    if (this.usuario) {
+      const usuarioId = this.usuario.id;
+
+      this.api.vaciarCarrito(usuarioId).subscribe({
+        next: () => {
+          if (this.usuario?.id === usuarioId) {
+            this.carrito = {
+              usuario_id: usuarioId,
+              productos: [],
+              total: 0
+            };
+          }
+
+          this.cotizacionEnvio = null;
+          this.actualizarVista();
+        },
+        error: () => {
+          this.errorCompra =
+            'El pedido y el envío están registrados, pero no se pudo vaciar el carrito.';
+          this.actualizarVista();
+        }
+      });
+    }
+
+    this.actualizarVista();
   }
 
   cantidadEnCarrito(productoId: number): number {
