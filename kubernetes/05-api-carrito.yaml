@@ -1,3 +1,18 @@
+{
+  "apiVersion": "v1",
+  "kind": "ConfigMap",
+  "metadata": {
+    "name": "api-carrito-config",
+    "namespace": "tienda"
+  },
+  "data": {
+    "DB_HOST": "postgres",
+    "DB_NAME": "carrito_db",
+    "DB_PORT": "5432",
+    "DB_USER": "carrito_user"
+  }
+}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

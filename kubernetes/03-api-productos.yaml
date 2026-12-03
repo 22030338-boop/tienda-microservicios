@@ -1,3 +1,26 @@
+{
+  "apiVersion": "v1",
+  "kind": "ConfigMap",
+  "metadata": {
+    "name": "api-productos-config",
+    "namespace": "tienda"
+  },
+  "data": {
+    "APP_DEBUG": "false",
+    "APP_ENV": "local",
+    "APP_NAME": "API Productos",
+    "APP_URL": "http://api-productos:8002",
+    "CACHE_STORE": "file",
+    "DB_CONNECTION": "pgsql",
+    "DB_DATABASE": "productos_db",
+    "DB_HOST": "postgres",
+    "DB_PORT": "5432",
+    "DB_USERNAME": "productos_user",
+    "QUEUE_CONNECTION": "sync",
+    "SESSION_DRIVER": "file"
+  }
+}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

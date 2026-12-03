@@ -440,6 +440,11 @@ def actualizar_estado(
                     envio_actual["pedido_id"],
                     "cancelado",
                 )
+            elif datos.estado == "entregado":
+                sincronizar_pedido_interno(
+                    envio_actual["pedido_id"],
+                    "entregado",
+                )
 
             cursor.execute(
                 """

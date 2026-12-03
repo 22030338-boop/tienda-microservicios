@@ -1,4 +1,3 @@
-
 # Despliegue de Tienda Microservicios en Kubernetes
 
 ## 1. Descripción general
@@ -7,9 +6,11 @@ Este directorio contiene los manifiestos necesarios para desplegar la aplicació
 
 La aplicación está organizada como una arquitectura de microservicios. Está compuesta por ocho APIs independientes y un frontend desarrollado con Angular.
 
-Kubernetes administra los contenedores de las APIs y del frontend mediante Deployments y Services. PostgreSQL y MongoDB se mantienen en contenedores administrados por Docker Compose y son utilizados por los microservicios desplegados en Kubernetes.
+Kubernetes administra los contenedores de las APIs, el frontend y las bases de datos mediante Deployments, StatefulSets, Services, ConfigMaps, Secrets y PersistentVolumeClaims.
 
-El objetivo de esta implementación es contar con un entorno de orquestación que permita administrar los servicios, sus réplicas, la comunicación interna, las comprobaciones de salud y los recursos asignados.
+PostgreSQL y MongoDB se ejecutan dentro del clúster de Kubernetes. Los microservicios se comunican con las bases de datos mediante los Services internos del namespace `tienda`.
+
+El objetivo de esta implementación es contar con un entorno de orquestación que permita administrar los servicios, la comunicación interna, las comprobaciones de salud, el almacenamiento persistente y los recursos asignados.
 
 ## 2. Arquitectura implementada
 
@@ -17,7 +18,7 @@ La arquitectura se divide en tres partes:
 
 1. Frontend: aplicación Angular servida mediante Nginx.
 2. Microservicios: ocho APIs desplegadas individualmente en Kubernetes.
-3. Persistencia: PostgreSQL y MongoDB ejecutándose mediante Docker Compose.
+3. Persistencia: PostgreSQL y MongoDB desplegados mediante StatefulSets y almacenamiento persistente.
 
 ### 2.1. Componentes desplegados en Kubernetes
 
@@ -32,23 +33,46 @@ La arquitectura se divide en tres partes:
 | API de pagos | Java / Spring Boot | 8007 |
 | API de reseñas | Python / FastAPI | 8008 |
 | Frontend | Angular / Nginx | 80 |
+| PostgreSQL | PostgreSQL 17 | 5432 |
+| MongoDB | MongoDB 8.0 | 27017 |
 
-Cada componente tiene su propio Deployment y Service de tipo ClusterIP.
+Los microservicios y el frontend utilizan Deployments y Services de tipo ClusterIP.
+
+Las bases de datos utilizan StatefulSets, Services internos y PersistentVolumeClaims para conservar la información.
 
 ### 2.2. Bases de datos
 
-Las bases de datos no se despliegan dentro de Minikube. Se ejecutan mediante Docker Compose:
+PostgreSQL y MongoDB se ejecutan dentro de Kubernetes.
 
-| Motor | Contenedor | Puerto del host |
-|---|---|---:|
-| PostgreSQL 17 | postgres | 5433 |
-| MongoDB 8.0 | mongodb | 27017 |
+| Motor | Recurso principal | Service | Puerto interno | Almacenamiento |
+|---|---|---|---:|---:|
+| PostgreSQL 17 | StatefulSet `postgres` | `postgres` | 5432 | PVC de 5 Gi |
+| MongoDB 8.0 | StatefulSet `mongodb` | `mongodb` | 27017 | PVC de 5 Gi |
 
-Los microservicios de Kubernetes se conectan a estas bases de datos mediante el nombre `host.minikube.internal`.
+También existen Services headless para los StatefulSets:
 
-Las bases de datos utilizan nombres independientes para el entorno Kubernetes, con el prefijo `tienda_k8s_`.
+- `postgres-headless`
+- `mongodb-headless`
 
-Esto permite separar la información de este entorno de la utilizada por otras instancias de la aplicación.
+Las bases de datos PostgreSQL utilizan los siguientes nombres:
+
+| Microservicio | Base de datos | Usuario |
+|---|---|---|
+| Usuarios | usuarios_db | usuarios_user |
+| Productos | productos_db | productos_user |
+| Inventario | inventario_db | inventario_user |
+| Carrito | carrito_db | carrito_user |
+| Envíos | envios_db | envios_user |
+| Pedidos | pedidos_db | pedidos_user |
+| Pagos | pagos_db | pagos_user |
+
+MongoDB utiliza:
+
+| Microservicio | Base de datos | Usuario |
+|---|---|---|
+| Reseñas | resenas_db | resenas_user |
+
+Cada microservicio utiliza sus propias credenciales de acceso.
 
 ### 2.3. Diagrama lógico
 
@@ -56,52 +80,73 @@ Esto permite separar la información de este entorno de la utilizada por otras i
                     CLIENTE / NAVEGADOR
                             |
                             v
-                  Service frontend-tienda
+                 Service frontend-tienda
                             |
                             v
-                    Nginx / Angular
-                            |
-            +---------------+---------------+
-            |               |               |
-            v               v               v
-       api-usuarios   api-productos    api-inventario
-          :8001          :8002            :8004
-            |               |               |
-            +---------------+---------------+
-                            |
-              Otros servicios de Kubernetes
-                            |
-       +--------------------+--------------------+
-       |                    |                    |
-       v                    v                    v
-   api-carrito          api-pedidos          api-envios
-     :8005                :8006                :8003
-       |                    |                    |
-       +--------------------+--------------------+
-                            |
-                   api-pagos :8007
-                            |
-                   api-resenas :8008
-
+                      Nginx / Angular
                             |
                             v
-                 host.minikube.internal
+                    APIs de la aplicación
                             |
-              +-------------+-------------+
-              |                           |
-              v                           v
-         PostgreSQL                   MongoDB
-           :5433                       :27017
-              |                           |
-              +---------------------------+
-                  Docker Compose / Host
+             +--------------+--------------+
+             |                             |
+             v                             v
+      SIETE APIs CON                 API DE RESEÑAS
+        POSTGRESQL                    api-resenas
+             |                           :8008
+             |                             |
+      +------+------+                       v
+      |      |      |                 Service mongodb
+      v      v      v                     :27017
+   usuarios productos inventario             |
+      |      |      |                        v
+      v      v      v                 StatefulSet mongodb
+   carrito envios pedidos                     |
+      |      |      |                        v
+      v      v      v                     PVC 5 Gi
+    pagos
+      |
+      v
+ Service postgres
+     :5432
+      |
+      v
+ StatefulSet postgres
+      |
+      v
+   PVC 5 Gi
 ```
+
+Las APIs de usuarios, productos, inventario, carrito, envíos, pedidos y pagos utilizan PostgreSQL. La API de reseñas utiliza MongoDB. Cada base de datos cuenta con su propio StatefulSet y almacenamiento persistente mediante un PVC.
+
+### 2.4. Comunicación interna
+
+Los componentes se comunican mediante los nombres DNS de sus Services de Kubernetes.
+
+Ejemplos:
+
+| Servicio | Dirección interna |
+|---|---|
+| PostgreSQL | postgres:5432 |
+| MongoDB | mongodb:27017 |
+| API de usuarios | http://api-usuarios:8001 |
+| API de productos | http://api-productos:8002 |
+| API de envíos | http://api-envios:8003 |
+| API de inventario | http://api-inventario:8004 |
+| API de carrito | http://api-carrito:8005 |
+| API de pedidos | http://api-pedidos:8006 |
+| API de pagos | http://api-pagos:8007 |
+| API de reseñas | http://api-resenas:8008 |
+
+No es necesario utilizar `host.minikube.internal` para las conexiones entre las APIs y las bases de datos, ya que todos estos componentes se encuentran dentro del mismo clúster.
 
 ## 3. Estructura de archivos
 
 ```text
 kubernetes/
 ├── README.md
+├── 00-namespace.yaml
+├── 01-databases.yaml
 ├── 02-api-usuarios.yaml
 ├── 03-api-productos.yaml
 ├── 04-api-inventario.yaml
@@ -113,7 +158,27 @@ kubernetes/
 └── 10-frontend-tienda.yaml
 ```
 
-Cada manifiesto define un Deployment y un Service de tipo ClusterIP.
+Descripción de los manifiestos:
+
+| Archivo | Recursos principales |
+|---|---|
+| 00-namespace.yaml | Namespace `tienda` |
+| 01-databases.yaml | ConfigMaps de inicialización, Services, StatefulSets y almacenamiento de PostgreSQL y MongoDB |
+| 02-api-usuarios.yaml | ConfigMap, Deployment y Service de usuarios |
+| 03-api-productos.yaml | ConfigMap, Deployment y Service de productos |
+| 04-api-inventario.yaml | ConfigMap, Deployment y Service de inventario |
+| 05-api-carrito.yaml | ConfigMap, Deployment y Service de carrito |
+| 06-api-envios.yaml | ConfigMap, Deployment y Service de envíos |
+| 07-api-pedidos.yaml | ConfigMap, Deployment y Service de pedidos |
+| 08-api-pagos.yaml | ConfigMap, Deployment y Service de pagos |
+| 09-api-resenas.yaml | ConfigMap, Deployment y Service de reseñas |
+| 10-frontend-tienda.yaml | Deployment y Service del frontend |
+
+Los ConfigMaps de las APIs están declarados directamente en sus respectivos manifiestos.
+
+Los ConfigMaps `postgres-init` y `mongodb-init` están incluidos en `01-databases.yaml`.
+
+El Secret `tienda-secretos` se crea por separado porque contiene credenciales y valores sensibles.
 
 ## 4. Requisitos previos
 
@@ -123,8 +188,8 @@ Para reproducir el despliegue se requiere:
 - Minikube.
 - kubectl.
 - El repositorio del proyecto.
-- ConfigMaps y Secrets con las variables necesarias.
 - Recursos suficientes de CPU y memoria.
+- Las credenciales necesarias para crear el Secret `tienda-secretos`.
 
 Versiones utilizadas durante la implementación:
 
@@ -155,10 +220,12 @@ kubectl get nodes
 
 ### 5.2. Crear el namespace
 
-Los recursos de la aplicación se despliegan en el namespace `tienda`:
+Los recursos de la aplicación se despliegan en el namespace `tienda`.
+
+Aplicar el manifiesto:
 
 ```bash
-kubectl create namespace tienda --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f kubernetes/00-namespace.yaml
 ```
 
 Comprobar su existencia:
@@ -167,29 +234,58 @@ Comprobar su existencia:
 kubectl get namespaces
 ```
 
-### 5.3. Iniciar las bases de datos
+### 5.3. Preparar las bases de datos
 
-PostgreSQL y MongoDB se ejecutan mediante Docker Compose:
+PostgreSQL y MongoDB se despliegan mediante el manifiesto:
 
-```bash
-docker compose up -d postgres mongodb
+```text
+kubernetes/01-databases.yaml
 ```
 
-Comprobar los contenedores:
+Este archivo contiene:
+
+- ConfigMap `postgres-init`.
+- ConfigMap `mongodb-init`.
+- Service `postgres`.
+- Service `postgres-headless`.
+- StatefulSet `postgres`.
+- Service `mongodb`.
+- Service `mongodb-headless`.
+- StatefulSet `mongodb`.
+
+Los StatefulSets utilizan PersistentVolumeClaims de 5 Gi para conservar la información.
+
+Antes de desplegar las bases de datos, debe existir el Secret `tienda-secretos`, ya que los contenedores utilizan sus credenciales mediante referencias a claves del Secret.
+
+Después de crear el Secret, se puede aplicar el manifiesto:
 
 ```bash
-docker compose ps
+kubectl apply -f kubernetes/01-databases.yaml
 ```
 
-PostgreSQL se expone en el puerto 5433 del host y MongoDB en el puerto 27017.
+Comprobar los recursos:
 
-Los Pods de Kubernetes acceden a estas bases de datos mediante `host.minikube.internal`.
+```bash
+kubectl get statefulsets -n tienda
+kubectl get pods -n tienda
+kubectl get services -n tienda
+kubectl get pvc -n tienda
+```
+
+Esperar a que los StatefulSets estén disponibles:
+
+```bash
+kubectl rollout status statefulset/postgres -n tienda --timeout=180s
+kubectl rollout status statefulset/mongodb -n tienda --timeout=180s
+```
+
+**Importante:** los scripts de inicialización se ejecutan automáticamente cuando las imágenes oficiales encuentran un directorio de datos vacío. No deben ejecutarse manualmente sobre bases de datos existentes ni debe eliminarse el almacenamiento persistente para volver a inicializarlo.
 
 ## 6. ConfigMaps y Secrets
 
 Los microservicios utilizan ConfigMaps para almacenar configuración no sensible y un Secret para almacenar contraseñas, claves y credenciales.
 
-Todos estos recursos deben existir en el namespace `tienda` antes de desplegar los manifiestos.
+Todos estos recursos deben existir en el namespace `tienda` antes de desplegar los componentes que los utilizan.
 
 ### 6.1. ConfigMaps requeridos
 
@@ -203,17 +299,14 @@ Todos estos recursos deben existir en el namespace `tienda` antes de desplegar l
 | api-pedidos-config | Pedidos | Laravel, PostgreSQL y usuarios |
 | api-pagos-config | Pagos | Spring Boot, PostgreSQL y pedidos |
 | api-resenas-config | Reseñas | FastAPI, MongoDB, productos y usuarios |
+| postgres-init | PostgreSQL | Creación de bases de datos, roles y tablas |
+| mongodb-init | MongoDB | Creación del usuario, colección e índices |
 
-Las conexiones a PostgreSQL utilizan `host.minikube.internal` y el puerto `5433`. La conexión a MongoDB utiliza `host.minikube.internal` y el puerto `27017`.
+Los ConfigMaps de las APIs están incorporados en los manifiestos correspondientes. Por lo tanto, no es necesario generar archivos `.env` locales para crearlos.
 
-Las comunicaciones internas entre microservicios utilizan los nombres DNS de sus Services de Kubernetes:
+### 6.2. Configuración de PostgreSQL
 
-| Variable | Valor |
-|---|---|
-| API_PEDIDOS_URL | http://api-pedidos:8006 |
-| PEDIDOS_API_URL | http://api-pedidos:8006 |
-| USUARIOS_API_URL | http://api-usuarios:8001 |
-| PRODUCTOS_API_URL | http://api-productos:8002 |
+Todos los microservicios que utilizan PostgreSQL se conectan mediante el Service interno `postgres` y el puerto `5432`.
 
 #### Variables de api-usuarios-config
 
@@ -225,14 +318,14 @@ Las comunicaciones internas entre microservicios utilizan los nombres DNS de sus
 | APP_URL | http://api-usuarios:8001 |
 | CACHE_STORE | file |
 | DB_CONNECTION | pgsql |
-| DB_DATABASE | tienda_k8s_usuarios |
-| DB_HOST | host.minikube.internal |
-| DB_PORT | 5433 |
-| DB_USERNAME | tienda_k8s_usuarios_user |
+| DB_DATABASE | usuarios_db |
+| DB_HOST | postgres |
+| DB_PORT | 5432 |
+| DB_USERNAME | usuarios_user |
 | QUEUE_CONNECTION | sync |
 | SESSION_DRIVER | file |
 
-La contraseña de la base de datos se proporciona mediante `USUARIOS_DB_PASSWORD`. Laravel recibe también `USUARIOS_APP_KEY` y `JWT_SECRET` desde el Secret.
+La contraseña se proporciona mediante `USUARIOS_DB_PASSWORD`. Laravel recibe también `USUARIOS_APP_KEY` y `JWT_SECRET` desde el Secret.
 
 #### Variables de api-productos-config
 
@@ -244,24 +337,24 @@ La contraseña de la base de datos se proporciona mediante `USUARIOS_DB_PASSWORD
 | APP_URL | http://api-productos:8002 |
 | CACHE_STORE | file |
 | DB_CONNECTION | pgsql |
-| DB_DATABASE | tienda_k8s_productos |
-| DB_HOST | host.minikube.internal |
-| DB_PORT | 5433 |
-| DB_USERNAME | tienda_k8s_productos_user |
+| DB_DATABASE | productos_db |
+| DB_HOST | postgres |
+| DB_PORT | 5432 |
+| DB_USERNAME | productos_user |
 | QUEUE_CONNECTION | sync |
 | SESSION_DRIVER | file |
 
-La contraseña de la base de datos se proporciona mediante `PRODUCTOS_DB_PASSWORD`. Laravel recibe también `PRODUCTOS_APP_KEY` desde el Secret.
+La contraseña se proporciona mediante `PRODUCTOS_DB_PASSWORD`. Laravel recibe también `PRODUCTOS_APP_KEY` desde el Secret.
 
 #### Variables de api-inventario-config
 
 | Variable | Valor |
 |---|---|
-| DB_HOST | host.minikube.internal |
-| DB_NAME | tienda_k8s_inventario |
-| DB_PORT | 5433 |
+| DB_HOST | postgres |
+| DB_NAME | inventario_db |
+| DB_PORT | 5432 |
 | DB_SSLMODE | disable |
-| DB_USER | tienda_k8s_inventario_user |
+| DB_USER | inventario_user |
 
 La contraseña se proporciona mediante `INVENTARIO_DB_PASSWORD`.
 
@@ -269,10 +362,10 @@ La contraseña se proporciona mediante `INVENTARIO_DB_PASSWORD`.
 
 | Variable | Valor |
 |---|---|
-| DB_HOST | host.minikube.internal |
-| DB_NAME | tienda_k8s_carrito |
-| DB_PORT | 5433 |
-| DB_USER | tienda_k8s_carrito_user |
+| DB_HOST | postgres |
+| DB_NAME | carrito_db |
+| DB_PORT | 5432 |
+| DB_USER | carrito_user |
 
 La contraseña se proporciona mediante `CARRITO_DB_PASSWORD`.
 
@@ -281,10 +374,10 @@ La contraseña se proporciona mediante `CARRITO_DB_PASSWORD`.
 | Variable | Valor |
 |---|---|
 | API_PEDIDOS_URL | http://api-pedidos:8006 |
-| DB_HOST | host.minikube.internal |
-| DB_NAME | tienda_k8s_envios |
-| DB_PORT | 5433 |
-| DB_USER | tienda_k8s_envios_user |
+| DB_HOST | postgres |
+| DB_NAME | envios_db |
+| DB_PORT | 5432 |
+| DB_USER | envios_user |
 
 La contraseña se proporciona mediante `ENVIOS_DB_PASSWORD`. El servicio también recibe `INTERNAL_SERVICE_KEY` desde el Secret.
 
@@ -292,10 +385,10 @@ La contraseña se proporciona mediante `ENVIOS_DB_PASSWORD`. El servicio tambié
 
 | Variable | Valor |
 |---|---|
-| DB_HOST | host.minikube.internal |
-| DB_NAME | tienda_k8s_pedidos |
-| DB_PORT | 5433 |
-| DB_USER | tienda_k8s_pedidos_user |
+| DB_HOST | postgres |
+| DB_NAME | pedidos_db |
+| DB_PORT | 5432 |
+| DB_USER | pedidos_user |
 | USUARIOS_API_URL | http://api-usuarios:8001 |
 
 La contraseña se proporciona mediante `PEDIDOS_DB_PASSWORD`. El servicio también recibe `INTERNAL_SERVICE_KEY` desde el Secret.
@@ -304,28 +397,43 @@ La contraseña se proporciona mediante `PEDIDOS_DB_PASSWORD`. El servicio tambi�
 
 | Variable | Valor |
 |---|---|
-| DB_HOST | host.minikube.internal |
-| DB_NAME | tienda_k8s_pagos |
-| DB_PORT | 5433 |
-| DB_USER | tienda_k8s_pagos_user |
+| DB_HOST | postgres |
+| DB_NAME | pagos_db |
+| DB_PORT | 5432 |
+| DB_USER | pagos_user |
 | PEDIDOS_API_URL | http://api-pedidos:8006 |
 
 La contraseña se proporciona mediante `PAGOS_DB_PASSWORD`. El servicio también recibe `INTERNAL_SERVICE_KEY` desde el Secret.
+
+### 6.3. Configuración de MongoDB
+
+La API de reseñas utiliza el Service interno `mongodb` y el puerto `27017`.
 
 #### Variables de api-resenas-config
 
 | Variable | Valor |
 |---|---|
-| MONGO_DB | tienda_k8s_resenas |
-| MONGO_HOST | host.minikube.internal |
+| MONGO_DB | resenas_db |
+| MONGO_HOST | mongodb |
 | MONGO_PORT | 27017 |
-| MONGO_USER | tienda_k8s_resenas_user |
+| MONGO_USER | resenas_user |
 | PRODUCTOS_API_URL | http://api-productos:8002 |
 | USUARIOS_API_URL | http://api-usuarios:8001 |
 
 La contraseña de MongoDB se proporciona mediante `RESENAS_DB_PASSWORD`. El servicio también recibe `INTERNAL_SERVICE_KEY` desde el Secret.
 
-### 6.2. Secret requerido
+### 6.4. Configuración de comunicación entre microservicios
+
+Las comunicaciones internas utilizan los nombres DNS de los Services de Kubernetes:
+
+| Variable | Valor |
+|---|---|
+| API_PEDIDOS_URL | http://api-pedidos:8006 |
+| PEDIDOS_API_URL | http://api-pedidos:8006 |
+| USUARIOS_API_URL | http://api-usuarios:8001 |
+| PRODUCTOS_API_URL | http://api-productos:8002 |
+
+### 6.5. Secret requerido
 
 El Secret utilizado por los manifiestos se llama `tienda-secretos`.
 
@@ -338,177 +446,53 @@ Contiene las siguientes claves:
 | INTERNAL_SERVICE_KEY | Autenticación de comunicación interna |
 | INVENTARIO_DB_PASSWORD | Contraseña de PostgreSQL para inventario |
 | JWT_SECRET | Firma y validación de tokens JWT |
+| MONGO_INITDB_DATABASE | Base de datos inicial de MongoDB |
+| MONGO_INITDB_ROOT_PASSWORD | Contraseña del usuario administrador de MongoDB |
+| MONGO_INITDB_ROOT_USERNAME | Usuario administrador de MongoDB |
 | PAGOS_DB_PASSWORD | Contraseña de PostgreSQL para pagos |
 | PEDIDOS_DB_PASSWORD | Contraseña de PostgreSQL para pedidos |
+| POSTGRES_DB | Base de datos inicial de PostgreSQL |
+| POSTGRES_PASSWORD | Contraseña del usuario administrador de PostgreSQL |
+| POSTGRES_USER | Usuario administrador de PostgreSQL |
 | PRODUCTOS_APP_KEY | Clave de aplicación Laravel para productos |
 | PRODUCTOS_DB_PASSWORD | Contraseña de PostgreSQL para productos |
 | RESENAS_DB_PASSWORD | Contraseña de MongoDB para reseñas |
 | USUARIOS_APP_KEY | Clave de aplicación Laravel para usuarios |
 | USUARIOS_DB_PASSWORD | Contraseña de PostgreSQL para usuarios |
 
-Las contraseñas de las bases de datos deben coincidir con las credenciales configuradas para los usuarios correspondientes en PostgreSQL y MongoDB. `INTERNAL_SERVICE_KEY` debe tener el mismo valor en los servicios que se autentican entre sí.
+Las contraseñas de las bases de datos deben coincidir con las credenciales configuradas para los usuarios correspondientes en PostgreSQL y MongoDB.
 
 Las claves de Laravel deben conservar el formato esperado por el framework, por ejemplo `base64:...`. `JWT_SECRET` debe ser una clave segura y consistente entre las operaciones que generan y validan los tokens.
 
 No se deben almacenar contraseñas ni claves reales directamente en los manifiestos YAML ni subir archivos de credenciales al repositorio.
 
-### 6.3. Archivos locales de configuración
+### 6.6. Crear el Secret
 
-Se recomienda mantener los archivos de variables en un directorio local excluido del control de versiones:
+Para crear el Secret se puede utilizar un archivo local excluido del control de versiones.
+
+La carpeta local puede tener la siguiente estructura:
 
 ```text
 configuracion-local/
-├── api-usuarios.env
-├── api-productos.env
-├── api-inventario.env
-├── api-carrito.env
-├── api-envios.env
-├── api-pedidos.env
-├── api-pagos.env
-├── api-resenas.env
 └── tienda-secretos.env
 ```
 
-La carpeta `configuracion-local/` está agregada al `.gitignore` para evitar que estos archivos se incluyan accidentalmente en los commits.
+Este archivo debe contener las 18 claves indicadas en la sección anterior, con los valores reales correspondientes al entorno.
 
-Cada archivo debe contener únicamente las variables correspondientes al ConfigMap o Secret que se va a crear. Los siguientes ejemplos muestran la estructura; deben sustituirse los valores sensibles por las credenciales reales del entorno antes de crear los recursos.
-
-Ejemplo de `configuracion-local/api-usuarios.env`:
-
-```dotenv
-APP_DEBUG=false
-APP_ENV=local
-APP_NAME=API Usuarios
-APP_URL=http://api-usuarios:8001
-CACHE_STORE=file
-DB_CONNECTION=pgsql
-DB_DATABASE=tienda_k8s_usuarios
-DB_HOST=host.minikube.internal
-DB_PORT=5433
-DB_USERNAME=tienda_k8s_usuarios_user
-QUEUE_CONNECTION=sync
-SESSION_DRIVER=file
-```
-
-Ejemplo de `configuracion-local/api-productos.env`:
-
-```dotenv
-APP_DEBUG=false
-APP_ENV=local
-APP_NAME=API Productos
-APP_URL=http://api-productos:8002
-CACHE_STORE=file
-DB_CONNECTION=pgsql
-DB_DATABASE=tienda_k8s_productos
-DB_HOST=host.minikube.internal
-DB_PORT=5433
-DB_USERNAME=tienda_k8s_productos_user
-QUEUE_CONNECTION=sync
-SESSION_DRIVER=file
-```
-
-Ejemplo de `configuracion-local/api-inventario.env`:
-
-```dotenv
-DB_HOST=host.minikube.internal
-DB_NAME=tienda_k8s_inventario
-DB_PORT=5433
-DB_SSLMODE=disable
-DB_USER=tienda_k8s_inventario_user
-```
-
-Ejemplo de `configuracion-local/api-carrito.env`:
-
-```dotenv
-DB_HOST=host.minikube.internal
-DB_NAME=tienda_k8s_carrito
-DB_PORT=5433
-DB_USER=tienda_k8s_carrito_user
-```
-
-Ejemplo de `configuracion-local/api-envios.env`:
-
-```dotenv
-API_PEDIDOS_URL=http://api-pedidos:8006
-DB_HOST=host.minikube.internal
-DB_NAME=tienda_k8s_envios
-DB_PORT=5433
-DB_USER=tienda_k8s_envios_user
-```
-
-Ejemplo de `configuracion-local/api-pedidos.env`:
-
-```dotenv
-DB_HOST=host.minikube.internal
-DB_NAME=tienda_k8s_pedidos
-DB_PORT=5433
-DB_USER=tienda_k8s_pedidos_user
-USUARIOS_API_URL=http://api-usuarios:8001
-```
-
-Ejemplo de `configuracion-local/api-pagos.env`:
-
-```dotenv
-DB_HOST=host.minikube.internal
-DB_NAME=tienda_k8s_pagos
-DB_PORT=5433
-DB_USER=tienda_k8s_pagos_user
-PEDIDOS_API_URL=http://api-pedidos:8006
-```
-
-Ejemplo de `configuracion-local/api-resenas.env`:
-
-```dotenv
-MONGO_DB=tienda_k8s_resenas
-MONGO_HOST=host.minikube.internal
-MONGO_PORT=27017
-MONGO_USER=tienda_k8s_resenas_user
-PRODUCTOS_API_URL=http://api-productos:8002
-USUARIOS_API_URL=http://api-usuarios:8001
-```
-
-Ejemplo de estructura de `configuracion-local/tienda-secretos.env`:
-
-```dotenv
-CARRITO_DB_PASSWORD=REEMPLAZAR_CON_LA_CREDENCIAL_REAL
-ENVIOS_DB_PASSWORD=REEMPLAZAR_CON_LA_CREDENCIAL_REAL
-INTERNAL_SERVICE_KEY=REEMPLAZAR_CON_LA_CLAVE_COMPARTIDA
-INVENTARIO_DB_PASSWORD=REEMPLAZAR_CON_LA_CREDENCIAL_REAL
-JWT_SECRET=REEMPLAZAR_CON_UN_SECRETO_SEGURO
-PAGOS_DB_PASSWORD=REEMPLAZAR_CON_LA_CREDENCIAL_REAL
-PEDIDOS_DB_PASSWORD=REEMPLAZAR_CON_LA_CREDENCIAL_REAL
-PRODUCTOS_APP_KEY=base64:REEMPLAZAR_CON_LA_CLAVE_GENERADA
-PRODUCTOS_DB_PASSWORD=REEMPLAZAR_CON_LA_CREDENCIAL_REAL
-RESENAS_DB_PASSWORD=REEMPLAZAR_CON_LA_CREDENCIAL_REAL
-USUARIOS_APP_KEY=base64:REEMPLAZAR_CON_LA_CLAVE_GENERADA
-USUARIOS_DB_PASSWORD=REEMPLAZAR_CON_LA_CREDENCIAL_REAL
-```
-
-Los textos `REEMPLAZAR_...` son marcadores de ejemplo, no credenciales válidas. No deben utilizarse para desplegar la aplicación.
-
-### 6.4. Crear o actualizar ConfigMaps
-
-Ejecutar desde la raíz del repositorio, después de completar los ocho archivos locales:
-
-```bash
-for servicio in usuarios productos inventario carrito envios pedidos pagos resenas; do
-  kubectl create configmap "api-${servicio}-config" \
-    --from-env-file="configuracion-local/api-${servicio}.env" \
-    -n tienda --dry-run=client -o yaml | kubectl apply -f -
-done
-```
-
-### 6.5. Crear o actualizar el Secret
-
-Después de completar `tienda-secretos.env` con las credenciales correctas:
+Después de completarlo, crear el Secret:
 
 ```bash
 kubectl create secret generic tienda-secretos \
   --from-env-file=configuracion-local/tienda-secretos.env \
-  -n tienda --dry-run=client -o yaml | kubectl apply -f -
+  -n tienda \
+  --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-### 6.6. Verificar los recursos
+Los valores del archivo son credenciales sensibles. No deben compartirse ni incluirse en commits.
+
+Si el Secret ya existe y contiene las credenciales correctas, no es necesario volver a crearlo.
+
+### 6.7. Verificar los recursos
 
 Para comprobar que los recursos existen en el namespace:
 
@@ -527,6 +511,8 @@ kubectl get secret tienda-secretos -n tienda \
 ## 7. Construcción y carga de imágenes
 
 Los manifiestos utilizan imágenes locales con la etiqueta `latest`. Estas imágenes deben estar disponibles dentro del entorno de Minikube antes de crear los Deployments.
+
+Docker Compose se utiliza en este procedimiento para construir las imágenes, no para ejecutar las bases de datos del entorno Kubernetes.
 
 ### 7.1. Construir las imágenes
 
@@ -568,9 +554,52 @@ Comprobar que aparezcan las nueve imágenes utilizadas por los manifiestos:
 
 ## 8. Despliegue de los microservicios
 
-Una vez preparados el namespace, las bases de datos, los ConfigMaps, el Secret y las imágenes, se pueden aplicar los manifiestos de Kubernetes.
+Una vez preparados el namespace, el Secret y las imágenes, se pueden aplicar los manifiestos de Kubernetes.
 
-### 8.1. Aplicar los manifiestos
+El orden de despliegue es importante:
+
+1. Namespace.
+2. Secret con las credenciales.
+3. Bases de datos y sus ConfigMaps.
+4. APIs.
+5. Frontend.
+
+### 8.1. Aplicar el namespace
+
+```bash
+kubectl apply -f kubernetes/00-namespace.yaml
+```
+
+### 8.2. Comprobar el Secret
+
+Antes de desplegar las bases de datos, comprobar que el Secret existe:
+
+```bash
+kubectl get secret tienda-secretos -n tienda
+```
+
+Si no existe, crearlo siguiendo el procedimiento de la sección 6.6.
+
+### 8.3. Aplicar las bases de datos
+
+Aplicar el manifiesto que contiene los ConfigMaps, Services y StatefulSets de PostgreSQL y MongoDB:
+
+```bash
+kubectl apply -f kubernetes/01-databases.yaml
+```
+
+**Importante:** los scripts de inicialización se ejecutan automáticamente cuando las imágenes oficiales encuentran un directorio de datos vacío. Aplicar nuevamente este manifiesto crea o actualiza los recursos declarados, pero no vuelve a ejecutar los scripts si los directorios de datos ya contienen información.
+
+Se deben conservar los PVC existentes, ya que almacenan los datos persistentes de las bases de datos. Para modificar estructuras o datos de bases de datos ya inicializadas, se deben utilizar migraciones o procedimientos administrativos controlados. No se deben eliminar los PVC ni ejecutar manualmente los scripts de inicialización sobre bases de datos existentes.
+
+Esperar a que ambos StatefulSets estén disponibles:
+
+```bash
+kubectl rollout status statefulset/postgres -n tienda --timeout=180s
+kubectl rollout status statefulset/mongodb -n tienda --timeout=180s
+```
+
+### 8.4. Aplicar los manifiestos de las APIs y el frontend
 
 Ejecutar desde la raíz del repositorio. Se conserva el orden de despliegue de los servicios y se detiene el procedimiento si algún manifiesto falla:
 
@@ -589,7 +618,7 @@ for manifiesto in \
 done
 ```
 
-### 8.2. Esperar a que los Deployments estén disponibles
+### 8.5. Esperar a que los Deployments estén disponibles
 
 Esperar a que cada Deployment complete su despliegue. Se establece un tiempo máximo de 180 segundos por servicio:
 
@@ -608,302 +637,512 @@ for deployment in \
 done
 ```
 
-### 8.3. Consultar los recursos desplegados
+### 8.6. Consultar los recursos desplegados
 
 ```bash
+kubectl get statefulsets -n tienda
 kubectl get deployments -n tienda
 kubectl get pods -n tienda
 kubectl get services -n tienda
+kubectl get pvc -n tienda
 ```
 
-Los nueve Deployments deben mostrar una réplica disponible cada uno y los nueve Pods deben alcanzar el estado `Running`.
+Los nueve Deployments de aplicación deben mostrar una réplica disponible cada uno. Los Pods deben alcanzar el estado `Running` y estar disponibles (`1/1`).
+
+Los dos StatefulSets de bases de datos deben mostrar una réplica disponible cada uno. Los PVC deben permanecer en estado `Bound`.
 
 ## 9. Verificación y monitoreo
 
-### 9.1. Comprobar los Pods
+Después de desplegar los recursos, es necesario comprobar que los Pods, Deployments, Services y bases de datos funcionen correctamente.
+
+### 9.1. Consultar los Pods
 
 ```bash
 kubectl get pods -n tienda -o wide
 ```
 
-Para consultar los detalles de un Pod:
+Todos los Pods de la aplicación deben estar en estado `Running` y mostrar sus contenedores listos.
+
+Para consultar los Pods continuamente:
 
 ```bash
-kubectl describe pod NOMBRE_DEL_POD -n tienda
+kubectl get pods -n tienda -w
 ```
 
-### 9.2. Comprobar los Deployments
+### 9.2. Consultar los Deployments
 
 ```bash
 kubectl get deployments -n tienda
 ```
 
-Consultar el estado de un Deployment:
+Los nueve Deployments de aplicación deben mostrar una réplica disponible:
+
+- api-usuarios
+- api-productos
+- api-inventario
+- api-carrito
+- api-envios
+- api-pedidos
+- api-pagos
+- api-resenas
+- frontend-tienda
+
+### 9.3. Consultar los StatefulSets
 
 ```bash
-kubectl describe deployment NOMBRE_DEL_DEPLOYMENT -n tienda
+kubectl get statefulsets -n tienda
 ```
 
-### 9.3. Comprobar los Services
+Deben aparecer los StatefulSets `postgres` y `mongodb`, cada uno con una réplica disponible.
+
+### 9.4. Consultar los Services
 
 ```bash
 kubectl get services -n tienda
 ```
 
-Los microservicios utilizan Services de tipo ClusterIP para permitir la comunicación interna dentro del clúster.
+Los Services permiten la comunicación interna entre los componentes del sistema.
 
-### 9.4. Consultar los logs
+Las APIs y el frontend utilizan Services de tipo ClusterIP. PostgreSQL y MongoDB también utilizan Services internos para permitir las conexiones desde los microservicios.
 
-Ejemplo para consultar los logs de un microservicio:
+### 9.5. Consultar los PersistentVolumeClaims
+
+```bash
+kubectl get pvc -n tienda
+```
+
+Los PVC de PostgreSQL y MongoDB deben permanecer en estado `Bound`.
+
+El almacenamiento persistente permite conservar los datos aunque se recreen los Pods de las bases de datos.
+
+**Importante:** no eliminar los PVC como parte de las tareas normales de mantenimiento. Su eliminación puede provocar la pérdida de información.
+
+### 9.6. Consultar los logs
+
+Para consultar los logs de una API:
 
 ```bash
 kubectl logs deployment/api-usuarios -n tienda
 ```
 
-Para seguir los logs en tiempo real:
+Para consultar los logs de PostgreSQL:
 
 ```bash
-kubectl logs -f deployment/api-usuarios -n tienda
+kubectl logs statefulset/postgres -n tienda
 ```
 
-Se puede sustituir `api-usuarios` por el nombre de cualquier otro Deployment.
-
-### 9.5. Consultar eventos
+Para consultar los logs de MongoDB:
 
 ```bash
-kubectl get events -n tienda --sort-by=.metadata.creationTimestamp
+kubectl logs statefulset/mongodb -n tienda
 ```
 
-Los eventos permiten identificar problemas de programación, descarga de imágenes, configuración o ejecución de contenedores.
-
-### 9.6. Comprobaciones de salud
-
-Los manifiestos utilizan las siguientes rutas para las sondas de salud:
-
-| Componente | Ruta |
-|---|---|
-| api-usuarios | /up |
-| api-productos | /up |
-| api-inventario | /api/salud |
-| api-carrito | /api/salud |
-| api-envios | /api/salud |
-| api-pedidos | /health |
-| api-pagos | /health |
-| api-resenas | /health |
-| frontend-tienda | / |
-
-Kubernetes utiliza estas sondas para comprobar el estado de los contenedores y determinar cuándo están disponibles para recibir tráfico.
-
-## 10. Recursos de los contenedores
-
-Los manifiestos establecen solicitudes (`requests`) y límites (`limits`) de CPU y memoria para controlar el consumo de recursos.
-
-| Componente | CPU request | Memoria request | CPU limit | Memoria limit |
-|---|---:|---:|---:|---:|
-| api-usuarios | 50m | 64Mi | 500m | 256Mi |
-| api-productos | 50m | 64Mi | 500m | 256Mi |
-| api-inventario | 25m | 32Mi | 300m | 128Mi |
-| api-carrito | 25m | 48Mi | 300m | 192Mi |
-| api-envios | 25m | 48Mi | 300m | 192Mi |
-| api-pedidos | 50m | 64Mi | 500m | 256Mi |
-| api-pagos | 100m | 256Mi | 700m | 512Mi |
-| api-resenas | 25m | 48Mi | 300m | 192Mi |
-| frontend-tienda | 25m | 32Mi | 200m | 128Mi |
-
-Para consultar el consumo de recursos, si Metrics Server está disponible:
-
-```bash
-kubectl top pods -n tienda
-kubectl top nodes
-```
-
-## 11. Acceso al frontend
-
-El frontend se publica mediante un Service de tipo ClusterIP en el puerto 80.
-
-Para obtener una URL de acceso desde Minikube:
-
-```bash
-minikube service frontend-tienda -n tienda --url
-```
-
-El comando puede mantener abierto un túnel mientras se utiliza. Por ello, en algunos entornos es necesario dejar abierta la terminal donde se ejecuta.
-
-El servidor Nginx del frontend sirve la aplicación Angular y funciona como proxy inverso para las APIs.
-
-## 12. Enrutamiento mediante Nginx
-
-El frontend utiliza Nginx como proxy inverso para dirigir las solicitudes HTTP hacia los Services internos de Kubernetes.
-
-Las rutas configuradas son:
-
-| Ruta | Servicio destino | Puerto |
-|---|---|---:|
-| /api/usuarios | api-usuarios | 8001 |
-| /api/productos | api-productos | 8002 |
-| /api/categorias | api-productos | 8002 |
-| /api/inventario | api-inventario | 8004 |
-| /api/carrito | api-carrito | 8005 |
-| /api/resenas | api-resenas | 8008 |
-| /api/envios | api-envios | 8003 |
-| /api/pedidos | api-pedidos | 8006 |
-| /api/pagos | api-pagos | 8007 |
-
-Nginx también utiliza la ruta raíz para servir Angular:
-
-```text
-/
-```
-
-La configuración permite que las solicitudes del navegador lleguen a los microservicios sin que el frontend tenga que utilizar directamente las direcciones internas de cada Pod.
-
-## 13. Solución de problemas frecuentes
-
-### 13.1. Pod en estado ImagePullBackOff
-
-Verificar que la imagen exista en Minikube:
-
-```bash
-minikube image ls
-```
-
-Si la imagen no aparece, construirla y cargarla nuevamente:
-
-```bash
-docker compose build NOMBRE_DEL_SERVICIO
-minikube image load NOMBRE_DE_LA_IMAGEN:latest
-```
-
-### 13.2. Pod en estado CrashLoopBackOff
-
-Consultar los logs del contenedor:
-
-```bash
-kubectl logs NOMBRE_DEL_POD -n tienda
-```
-
-Consultar también los eventos y la descripción del Pod:
-
-```bash
-kubectl describe pod NOMBRE_DEL_POD -n tienda
-kubectl get events -n tienda --sort-by=.metadata.creationTimestamp
-```
-
-### 13.3. Error de conexión con PostgreSQL
-
-Comprobar que el contenedor de PostgreSQL esté activo:
-
-```bash
-docker compose ps postgres
-```
-
-Verificar la configuración de conexión:
-
-- `DB_HOST`: host.minikube.internal
-- `DB_PORT`: 5433
-- `DB_DATABASE`: nombre de la base de datos correspondiente.
-- `DB_USERNAME`: usuario de la base de datos.
-
-### 13.4. Error de conexión con MongoDB
-
-Comprobar el contenedor:
-
-```bash
-docker compose ps mongodb
-```
-
-Verificar:
-
-- `MONGO_HOST`: host.minikube.internal
-- `MONGO_PORT`: 27017
-- `MONGO_DB`: tienda_k8s_resenas.
-
-### 13.5. ConfigMap o Secret no encontrado
-
-Comprobar que los recursos existan en el namespace correcto:
-
-```bash
-kubectl get configmaps -n tienda
-kubectl get secrets -n tienda
-```
-
-Los nombres deben coincidir con las referencias de los manifiestos.
-
-### 13.6. Frontend sin acceso a una API
-
-Comprobar el estado de los Services:
-
-```bash
-kubectl get services -n tienda
-```
-
-Consultar los logs del frontend:
+Para consultar los logs del frontend:
 
 ```bash
 kubectl logs deployment/frontend-tienda -n tienda
 ```
 
-Revisar también la configuración del proxy inverso en:
+También se pueden consultar los logs de un Pod específico:
+
+```bash
+kubectl logs NOMBRE_DEL_POD -n tienda
+```
+
+Si un contenedor se reinició, se pueden consultar sus logs anteriores:
+
+```bash
+kubectl logs NOMBRE_DEL_POD -n tienda --previous
+```
+
+### 9.7. Consultar eventos del namespace
+
+Los eventos permiten identificar errores relacionados con la creación, programación y ejecución de los recursos.
+
+```bash
+kubectl get events -n tienda --sort-by='.lastTimestamp'
+```
+
+### 9.8. Verificar el estado de los recursos
+
+Para consultar los detalles de un Deployment:
+
+```bash
+kubectl describe deployment api-usuarios -n tienda
+```
+
+Para consultar un StatefulSet:
+
+```bash
+kubectl describe statefulset postgres -n tienda
+```
+
+Para consultar un Service:
+
+```bash
+kubectl describe service postgres -n tienda
+```
+
+## 10. Recursos de los contenedores
+
+Kubernetes permite establecer límites y solicitudes de recursos para controlar el consumo de CPU y memoria de los contenedores.
+
+Los manifiestos de esta implementación contienen la configuración de recursos correspondiente a cada componente.
+
+Los principales parámetros son:
+
+| Parámetro | Descripción |
+|---|---|
+| requests.cpu | CPU solicitada para programar el contenedor |
+| requests.memory | Memoria solicitada para programar el contenedor |
+| limits.cpu | Límite máximo de CPU permitido |
+| limits.memory | Límite máximo de memoria permitido |
+
+Para consultar los recursos definidos en los Pods:
+
+```bash
+kubectl describe pods -n tienda
+```
+
+Para consultar el consumo actual, si Metrics Server está instalado y disponible:
+
+```bash
+kubectl top pods -n tienda
+```
+
+Para consultar el consumo de los nodos:
+
+```bash
+kubectl top nodes
+```
+
+Si los comandos `kubectl top` no muestran información, se debe comprobar que Metrics Server esté habilitado:
+
+```bash
+minikube addons list
+```
+
+Si no está habilitado, se puede activar con:
+
+```bash
+minikube addons enable metrics-server
+```
+
+Después de habilitarlo, puede ser necesario esperar unos minutos para que se recopilen las métricas.
+
+## 11. Acceso al frontend
+
+El frontend Angular se ejecuta dentro de Kubernetes mediante el Deployment `frontend-tienda`.
+
+El Service `frontend-tienda` expone el puerto 80 y permite acceder a la aplicación.
+
+Para obtener la URL de acceso mediante Minikube:
+
+```bash
+minikube service frontend-tienda -n tienda --url
+```
+
+El comando devuelve una dirección local que puede abrirse desde el navegador.
+
+También se puede consultar el Service:
+
+```bash
+kubectl get service frontend-tienda -n tienda
+```
+
+El frontend utiliza Nginx para servir la aplicación Angular y gestionar las solicitudes HTTP.
+
+## 12. Servidor web del frontend mediante Nginx
+
+El frontend Angular está desplegado mediante una imagen que utiliza Nginx como servidor web.
+
+Nginx se encarga de servir los archivos estáticos generados por Angular y permitir que los usuarios accedan a la aplicación desde el navegador.
+
+La configuración de Nginx forma parte de la imagen del frontend.
+
+El Service `frontend-tienda` permite acceder al servidor mediante el puerto 80.
+
+Para revisar los logs de Nginx:
+
+```bash
+kubectl logs deployment/frontend-tienda -n tienda
+```
+
+Para comprobar que el Deployment está disponible:
+
+```bash
+kubectl rollout status deployment/frontend-tienda -n tienda
+```
+
+Para consultar el Service:
+
+```bash
+kubectl describe service frontend-tienda -n tienda
+```
+
+La comunicación entre los microservicios se realiza mediante los Services internos de Kubernetes. Por ello, las APIs utilizan nombres DNS como `api-usuarios`, `api-productos` y `api-pedidos`, en lugar de direcciones IP de Pods.
+
+## 13. Solución de problemas frecuentes
+
+Esta sección contiene comandos para diagnosticar los problemas más comunes durante el despliegue y la ejecución de la aplicación.
+
+### 13.1. Un Pod permanece en estado Pending
+
+Consultar el estado y los eventos del Pod:
+
+```bash
+kubectl get pods -n tienda
+kubectl describe pod NOMBRE_DEL_POD -n tienda
+kubectl get events -n tienda --sort-by='.lastTimestamp'
+```
+
+Algunas causas posibles son:
+
+- Recursos insuficientes de CPU o memoria.
+- Problemas con los PersistentVolumeClaims.
+- Restricciones de programación del nodo.
+- Volúmenes que todavía no están disponibles.
+
+### 13.2. Un Pod permanece en estado CrashLoopBackOff
+
+Consultar los logs:
+
+```bash
+kubectl logs NOMBRE_DEL_POD -n tienda
+```
+
+Si el contenedor se reinició, consultar los logs anteriores:
+
+```bash
+kubectl logs NOMBRE_DEL_POD -n tienda --previous
+```
+
+También se pueden revisar los eventos y la configuración del contenedor:
+
+```bash
+kubectl describe pod NOMBRE_DEL_POD -n tienda
+```
+
+Algunas causas posibles son:
+
+- Variables de entorno incorrectas.
+- Credenciales inválidas.
+- Problemas de conexión con las bases de datos.
+- Errores durante el inicio de la aplicación.
+- Dependencias o configuraciones faltantes.
+
+### 13.3. Error al conectarse a PostgreSQL
+
+Comprobar el estado del StatefulSet:
+
+```bash
+kubectl get statefulset postgres -n tienda
+kubectl get pods -n tienda -l app=postgres
+```
+
+Comprobar el Service:
+
+```bash
+kubectl get service postgres -n tienda
+```
+
+Consultar los logs:
+
+```bash
+kubectl logs statefulset/postgres -n tienda
+```
+
+Las APIs que utilizan PostgreSQL deben conectarse mediante:
 
 ```text
-frontend-tienda/nginx.conf
+DB_HOST=postgres
+DB_PORT=5432
 ```
+
+También se deben comprobar el nombre de la base de datos, el usuario y la contraseña configurados para cada microservicio.
+
+### 13.4. Error al conectarse a MongoDB
+
+Comprobar el estado del StatefulSet:
+
+```bash
+kubectl get statefulset mongodb -n tienda
+kubectl get pods -n tienda -l app=mongodb
+```
+
+Comprobar el Service:
+
+```bash
+kubectl get service mongodb -n tienda
+```
+
+Consultar los logs:
+
+```bash
+kubectl logs statefulset/mongodb -n tienda
+```
+
+La API de reseñas debe utilizar:
+
+```text
+MONGO_HOST=mongodb
+MONGO_PORT=27017
+MONGO_DB=resenas_db
+MONGO_USER=resenas_user
+```
+
+También se deben comprobar las credenciales y la configuración de conexión.
+
+### 13.5. Error por Secret o ConfigMap inexistente
+
+Comprobar los ConfigMaps:
+
+```bash
+kubectl get configmaps -n tienda
+```
+
+Comprobar el Secret:
+
+```bash
+kubectl get secret tienda-secretos -n tienda
+```
+
+Si el Secret no existe, crearlo siguiendo las instrucciones de la sección 6.6.
+
+Si falta un ConfigMap, comprobar que se haya aplicado el manifiesto correspondiente:
+
+```bash
+kubectl apply -f kubernetes/02-api-usuarios.yaml
+```
+
+Se debe aplicar el manifiesto específico del componente que presenta el problema.
+
+No se deben imprimir ni compartir los valores de las credenciales para realizar estas comprobaciones.
+
+### 13.6. El frontend no puede acceder a la aplicación
+
+Comprobar el estado del Deployment:
+
+```bash
+kubectl get deployment frontend-tienda -n tienda
+```
+
+Comprobar el Service:
+
+```bash
+kubectl get service frontend-tienda -n tienda
+```
+
+Consultar los logs:
+
+```bash
+kubectl logs deployment/frontend-tienda -n tienda
+```
+
+Obtener nuevamente la URL de acceso:
+
+```bash
+minikube service frontend-tienda -n tienda --url
+```
+
+Si el problema está relacionado con una imagen desactualizada, se debe reconstruir la imagen, cargarla en Minikube y actualizar el Deployment de acuerdo con el procedimiento de la sección 7.
 
 ## 14. Estado del despliegue y mantenimiento
 
-### 14.1. Estado verificado
+### 14.1. Estado de la implementación
 
-Durante la implementación se comprobó el siguiente estado:
+La implementación utiliza Kubernetes mediante Minikube para administrar los componentes de Tienda Microservicios.
 
-| Recurso | Resultado |
+El estado verificado durante el desarrollo incluye:
+
+| Recurso | Cantidad |
 |---|---:|
-| Namespace tienda | Active |
-| Deployments disponibles | 9 de 9 |
-| Pods en ejecución | 9 de 9 |
-| Services | 9 |
-| Reinicios de contenedores | 0 |
+| Namespace | 1 |
+| StatefulSets de bases de datos | 2 |
+| Deployments de aplicación | 9 |
+| APIs | 8 |
+| Frontend | 1 |
+| Motores de bases de datos | 2 |
+| PersistentVolumeClaims | 2 |
 
-Cada Deployment utiliza una réplica.
+Los dos StatefulSets corresponden a PostgreSQL y MongoDB.
 
-Estos resultados corresponden a la verificación realizada durante el desarrollo y pueden cambiar después de nuevas modificaciones.
+Los nueve Deployments corresponden a las ocho APIs y al frontend Angular.
 
-### 14.2. Eliminar los recursos de Kubernetes
+Las bases de datos utilizan almacenamiento persistente y los microservicios se comunican mediante Services internos de Kubernetes.
 
-Para eliminar los Deployments y Services aplicados mediante los manifiestos:
+### 14.2. Actualización de imágenes
 
-```bash
-kubectl delete -f kubernetes/10-frontend-tienda.yaml
-kubectl delete -f kubernetes/09-api-resenas.yaml
-kubectl delete -f kubernetes/08-api-pagos.yaml
-kubectl delete -f kubernetes/07-api-pedidos.yaml
-kubectl delete -f kubernetes/06-api-envios.yaml
-kubectl delete -f kubernetes/05-api-carrito.yaml
-kubectl delete -f kubernetes/04-api-inventario.yaml
-kubectl delete -f kubernetes/03-api-productos.yaml
-kubectl delete -f kubernetes/02-api-usuarios.yaml
-```
+Cuando se realizan modificaciones en el código de una API o del frontend, es necesario reconstruir la imagen correspondiente.
 
-Para eliminar también los ConfigMaps y el Secret:
+Por ejemplo, para actualizar la API de usuarios:
 
 ```bash
-kubectl delete configmaps --all -n tienda
-kubectl delete secret tienda-secretos -n tienda
+docker compose build api-usuarios
 ```
 
-Para eliminar el namespace completo:
+Cargar la nueva imagen en Minikube:
 
 ```bash
-kubectl delete namespace tienda
+minikube image load tienda-microservicios-api-usuarios:latest
 ```
 
-Estos comandos son operaciones destructivas. No deben ejecutarse si se desea conservar el despliegue.
+Reiniciar el Deployment para que se creen nuevos Pods:
+
+```bash
+kubectl rollout restart deployment/api-usuarios -n tienda
+```
+
+Comprobar que la actualización termine correctamente:
+
+```bash
+kubectl rollout status deployment/api-usuarios -n tienda
+```
+
+Para actualizar otro componente, se debe utilizar el nombre de su servicio y la imagen correspondiente.
+
+**Nota:** los manifiestos utilizan la etiqueta `latest` y una política de descarga de imágenes que permite utilizar las imágenes locales. Se debe cargar la nueva imagen en Minikube antes de reiniciar el Deployment.
 
 ### 14.3. Diferencia entre Docker Compose y Kubernetes
 
-Docker Compose se utiliza para construir las imágenes y ejecutar los contenedores de las bases de datos en el entorno local.
+En este proyecto, Docker Compose y Kubernetes tienen responsabilidades diferentes.
 
-Minikube ejecuta los nueve componentes de la aplicación mediante Deployments y Services de Kubernetes.
+| Herramienta | Responsabilidad |
+|---|---|
+| Docker | Construcción y administración de imágenes de contenedores |
+| Docker Compose | Construcción de las imágenes mediante `docker compose build` |
+| Minikube | Ejecución local del clúster de Kubernetes |
+| Kubernetes | Orquestación de APIs, frontend y bases de datos |
+| kubectl | Administración y consulta de los recursos del clúster |
 
-Las bases de datos PostgreSQL y MongoDB permanecen en Docker Compose, mientras que los Pods de Kubernetes se conectan a ellas a través del host.
+Las bases de datos PostgreSQL y MongoDB se ejecutan dentro de Kubernetes mediante StatefulSets.
 
-Por lo tanto, los contenedores de las APIs iniciados mediante Compose son independientes de los Pods desplegados en Kubernetes.
+Las APIs y el frontend se ejecutan mediante Deployments.
+
+Los Services permiten la comunicación interna entre los componentes, mientras que los PersistentVolumeClaims conservan la información de las bases de datos.
+
+Por lo tanto, Docker Compose no se utiliza para ejecutar las bases de datos del entorno Kubernetes.
+
+### 14.4. Consideraciones para el mantenimiento
+
+Para mantener el entorno en funcionamiento se recomienda:
+
+- Comprobar periódicamente el estado de los Pods y Deployments.
+- Revisar los logs cuando algún componente presente errores.
+- Verificar que los PersistentVolumeClaims permanezcan en estado `Bound`.
+- Mantener actualizadas las imágenes de las APIs y del frontend.
+- No compartir ni subir credenciales al repositorio.
+- Realizar respaldos de las bases de datos antes de efectuar cambios importantes.
+- Evitar eliminar los PVC durante las tareas habituales de mantenimiento.
+
+**Advertencia sobre los datos:** eliminar un Pod de PostgreSQL o MongoDB no equivale a eliminar su almacenamiento persistente. Sin embargo, eliminar los PVC o el namespace completo puede provocar la pérdida de los datos, dependiendo de la configuración de almacenamiento. Antes de realizar una eliminación, se deben generar y verificar respaldos.
+
+---
+
+## 15. Conclusión
+
+La implementación permite ejecutar Tienda Microservicios en un entorno Kubernetes local mediante Minikube.
+
+La arquitectura separa las ocho APIs, el frontend y los motores de bases de datos en recursos independientes. Esto permite administrar cada componente de manera individual y facilita las tareas de monitoreo, actualización y mantenimiento.
+
+El uso de Services proporciona comunicación interna mediante DNS, los ConfigMaps permiten administrar la configuración de los componentes y los Secrets protegen las credenciales. Finalmente, los StatefulSets y PersistentVolumeClaims permiten mantener el almacenamiento de PostgreSQL y MongoDB de forma persistente.

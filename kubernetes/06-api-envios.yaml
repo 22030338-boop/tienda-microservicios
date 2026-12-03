@@ -1,3 +1,19 @@
+{
+  "apiVersion": "v1",
+  "kind": "ConfigMap",
+  "metadata": {
+    "name": "api-envios-config",
+    "namespace": "tienda"
+  },
+  "data": {
+    "API_PEDIDOS_URL": "http://api-pedidos:8006",
+    "DB_HOST": "postgres",
+    "DB_NAME": "envios_db",
+    "DB_PORT": "5432",
+    "DB_USER": "envios_user"
+  }
+}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

@@ -1,0 +1,261 @@
+{
+  "apiVersion": "v1",
+  "kind": "ConfigMap",
+  "metadata": {
+    "name": "postgres-init",
+    "namespace": "tienda"
+  },
+  "data": {
+    "00-databases.sh": "#!/bin/bash\nset -e\n\npsql -v ON_ERROR_STOP=1 \\\n    --username \"$POSTGRES_USER\" \\\n    --dbname \"$POSTGRES_DB\" \\\n    -v usuarios_password=\"$USUARIOS_DB_PASSWORD\" \\\n    -v productos_password=\"$PRODUCTOS_DB_PASSWORD\" \\\n    -v envios_password=\"$ENVIOS_DB_PASSWORD\" \\\n    -v inventario_password=\"$INVENTARIO_DB_PASSWORD\" \\\n    -v carrito_password=\"$CARRITO_DB_PASSWORD\" \\\n    -v pedidos_password=\"$PEDIDOS_DB_PASSWORD\" \\\n    -v pagos_password=\"$PAGOS_DB_PASSWORD\" <<'EOSQL'\n\nCREATE ROLE usuarios_user LOGIN PASSWORD :'usuarios_password';\nCREATE DATABASE usuarios_db OWNER usuarios_user;\n\nCREATE ROLE productos_user LOGIN PASSWORD :'productos_password';\nCREATE DATABASE productos_db OWNER productos_user;\n\nCREATE ROLE envios_user LOGIN PASSWORD :'envios_password';\nCREATE DATABASE envios_db OWNER envios_user;\n\nCREATE ROLE inventario_user LOGIN PASSWORD :'inventario_password';\nCREATE DATABASE inventario_db OWNER inventario_user;\n\nCREATE ROLE carrito_user LOGIN PASSWORD :'carrito_password';\nCREATE DATABASE carrito_db OWNER carrito_user;\n\nCREATE ROLE pedidos_user LOGIN PASSWORD :'pedidos_password';\nCREATE DATABASE pedidos_db OWNER pedidos_user;\n\nCREATE ROLE pagos_user LOGIN PASSWORD :'pagos_password';\nCREATE DATABASE pagos_db OWNER pagos_user;\n\nEOSQL\n",
+    "01-usuarios.sql": "\\connect usuarios_db\nCREATE TABLE IF NOT EXISTS usuarios (\n    id BIGSERIAL PRIMARY KEY,\n    nombre VARCHAR(100) NOT NULL,\n    correo VARCHAR(150) NOT NULL UNIQUE,\n    password_hash VARCHAR(255) NOT NULL,\n    rol VARCHAR(20) NOT NULL DEFAULT 'cliente'\n        CHECK (rol IN ('cliente', 'administrador')),\n    creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nGRANT USAGE ON SCHEMA public TO usuarios_user;\nGRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO usuarios_user;\nGRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO usuarios_user;\n",
+    "02-productos.sql": "\\connect productos_db\nCREATE TABLE IF NOT EXISTS categorias (\n    id BIGSERIAL PRIMARY KEY,\n    nombre VARCHAR(100) NOT NULL UNIQUE,\n    descripcion TEXT\n);\n\nCREATE TABLE IF NOT EXISTS productos (\n    id BIGSERIAL PRIMARY KEY,\n    categoria_id BIGINT REFERENCES categorias(id),\n    nombre VARCHAR(150) NOT NULL,\n    descripcion TEXT,\n    precio NUMERIC(10,2) NOT NULL CHECK (precio >= 0),\n    activo BOOLEAN NOT NULL DEFAULT TRUE\n);\n\nGRANT USAGE ON SCHEMA public TO productos_user;\nGRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO productos_user;\nGRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO productos_user;\n",
+    "03-envios.sql": "\\connect envios_db\nCREATE TABLE IF NOT EXISTS envios (\n    id BIGSERIAL PRIMARY KEY,\n    pedido_id BIGINT NOT NULL UNIQUE,\n    destinatario VARCHAR(150) NOT NULL,\n    direccion TEXT NOT NULL,\n    ciudad VARCHAR(100) NOT NULL,\n    costo NUMERIC(10,2) NOT NULL CHECK (costo >= 0),\n    numero_seguimiento VARCHAR(100) UNIQUE,\n    estado VARCHAR(30) NOT NULL DEFAULT 'pendiente',\n    creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nGRANT USAGE ON SCHEMA public TO envios_user;\nGRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO envios_user;\nGRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO envios_user;\n",
+    "04-inventario.sql": "\\connect inventario_db\nCREATE TABLE IF NOT EXISTS inventario (\n    producto_id BIGINT PRIMARY KEY,\n    existencias INTEGER NOT NULL DEFAULT 0 CHECK (existencias >= 0),\n    actualizado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nCREATE TABLE IF NOT EXISTS reservas (\n    id BIGSERIAL PRIMARY KEY,\n    pedido_id BIGINT NOT NULL,\n    producto_id BIGINT NOT NULL,\n    cantidad INTEGER NOT NULL CHECK (cantidad > 0),\n    estado VARCHAR(20) NOT NULL DEFAULT 'pendiente'\n        CHECK (estado IN ('pendiente', 'confirmada', 'liberada')),\n    creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nGRANT USAGE ON SCHEMA public TO inventario_user;\nGRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO inventario_user;\nGRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO inventario_user;\n",
+    "05-carrito.sql": "\\connect carrito_db\nCREATE TABLE IF NOT EXISTS carritos (\n    id BIGSERIAL PRIMARY KEY,\n    usuario_id BIGINT NOT NULL UNIQUE,\n    actualizado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nCREATE TABLE IF NOT EXISTS carrito_items (\n    id BIGSERIAL PRIMARY KEY,\n    carrito_id BIGINT NOT NULL REFERENCES carritos(id) ON DELETE CASCADE,\n    producto_id BIGINT NOT NULL,\n    cantidad INTEGER NOT NULL CHECK (cantidad > 0),\n    precio_unitario NUMERIC(10,2) NOT NULL CHECK (precio_unitario >= 0),\n    UNIQUE (carrito_id, producto_id)\n);\n\nGRANT USAGE ON SCHEMA public TO carrito_user;\nGRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO carrito_user;\nGRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO carrito_user;\n",
+    "06-pedidos.sql": "\\connect pedidos_db\nCREATE TABLE IF NOT EXISTS pedidos (\n    id BIGSERIAL PRIMARY KEY,\n    usuario_id BIGINT NOT NULL,\n    fecha TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    estado VARCHAR(30) NOT NULL DEFAULT 'pendiente',\n    total NUMERIC(10,2) NOT NULL CHECK (total >= 0)\n);\n\nCREATE TABLE IF NOT EXISTS pedido_detalles (\n    id BIGSERIAL PRIMARY KEY,\n    pedido_id BIGINT NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,\n    producto_id BIGINT NOT NULL,\n    nombre_producto VARCHAR(150) NOT NULL,\n    cantidad INTEGER NOT NULL CHECK (cantidad > 0),\n    precio_unitario NUMERIC(10,2) NOT NULL CHECK (precio_unitario >= 0)\n);\n\nGRANT USAGE ON SCHEMA public TO pedidos_user;\nGRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO pedidos_user;\nGRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO pedidos_user;\n",
+    "07-pagos.sql": "\\connect pagos_db\nCREATE TABLE IF NOT EXISTS pagos (\n    id BIGSERIAL PRIMARY KEY,\n    pedido_id BIGINT NOT NULL,\n    metodo VARCHAR(30) NOT NULL,\n    monto NUMERIC(10,2) NOT NULL CHECK (monto >= 0),\n    estado VARCHAR(20) NOT NULL DEFAULT 'pendiente'\n        CHECK (estado IN ('pendiente', 'aprobado', 'rechazado')),\n    referencia VARCHAR(100),\n    fecha TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n\nGRANT USAGE ON SCHEMA public TO pagos_user;\nGRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO pagos_user;\nGRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO pagos_user;\n"
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "ConfigMap",
+  "metadata": {
+    "name": "mongodb-init",
+    "namespace": "tienda"
+  },
+  "data": {
+    "00-create-user.sh": "#!/bin/bash\nset -e\n\nmongosh --quiet --eval '\ndb.getSiblingDB(\"resenas_db\").createUser({\n    user: \"resenas_user\",\n    pwd: process.env.RESENAS_DB_PASSWORD,\n    roles: [\n        {\n            role: \"readWrite\",\n            db: \"resenas_db\"\n        }\n    ]\n});\n'",
+    "01-resenas.js": "const dbResenas = db.getSiblingDB(\"resenas_db\");\n\nif (!dbResenas.getCollectionNames().includes(\"resenas\")) {\n    dbResenas.createCollection(\"resenas\");\n}\n\ndbResenas.resenas.createIndex(\n    { usuario_id: 1, producto_id: 1 },\n    { unique: true }\n);\n\ndbResenas.resenas.createIndex({ producto_id: 1 });\n"
+  }
+}
+---
+# ==========================================
+# POSTGRESQL
+# ==========================================
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: tienda
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-headless
+  namespace: tienda
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: tienda
+spec:
+  serviceName: postgres-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: tienda-secretos
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+            - name: postgres-init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: postgres-init
+          configMap:
+            name: postgres-init
+            defaultMode: 0755
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi
+
+---
+# ==========================================
+# MONGODB
+# ==========================================
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb
+  namespace: tienda
+spec:
+  type: ClusterIP
+  selector:
+    app: mongodb
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: 27017
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb-headless
+  namespace: tienda
+spec:
+  clusterIP: None
+  selector:
+    app: mongodb
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: 27017
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb
+  namespace: tienda
+spec:
+  serviceName: mongodb-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongodb
+  template:
+    metadata:
+      labels:
+        app: mongodb
+    spec:
+      containers:
+        - name: mongodb
+          image: mongo:8.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: mongodb
+              containerPort: 27017
+          envFrom:
+            - secretRef:
+                name: tienda-secretos
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            timeoutSeconds: 10
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  mongosh --quiet --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval 'db.adminCommand("ping").ok'
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  mongosh --quiet --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval 'db.adminCommand("ping").ok'
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  mongosh --quiet --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval 'db.adminCommand("ping").ok'
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: mongodb-data
+              mountPath: /data/db
+            - name: mongodb-init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: mongodb-init
+          configMap:
+            name: mongodb-init
+            defaultMode: 0755
+  volumeClaimTemplates:
+    - metadata:
+        name: mongodb-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi

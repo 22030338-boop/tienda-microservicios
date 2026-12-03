@@ -1,3 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-resenas-config
+  namespace: tienda
+data:
+  MONGO_DB: resenas_db
+  MONGO_HOST: mongodb
+  MONGO_PORT: "27017"
+  MONGO_USER: resenas_user
+  PRODUCTOS_API_URL: http://api-productos:8002
+  USUARIOS_API_URL: http://api-usuarios:8001
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

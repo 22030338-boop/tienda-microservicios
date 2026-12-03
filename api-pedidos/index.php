@@ -10,7 +10,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     exit;
 }
 
-const ESTADOS_VALIDOS = ['pendiente', 'pagado', 'enviado', 'cancelado'];
+const ESTADOS_VALIDOS = ['pendiente', 'pagado', 'enviado', 'entregado', 'cancelado'];
 
 function responder(int $codigo, $datos): void {
     http_response_code($codigo);
@@ -811,10 +811,13 @@ function actualizarEstado(int $id, bool $interno = false): void {
             responder(404, ['error' => 'Pedido no encontrado']);
         }
 
-        // La ruta interna sólo permite sincronizar pedidos pagados
-        // con los eventos de tránsito o cancelación del envío.
+        // La ruta interna sincroniza los eventos de tránsito,
+        // entrega o cancelación del envío con el pedido.
         $transiciones = $interno
-            ? ['pagado' => ['enviado', 'cancelado']]
+            ? [
+                'pagado' => ['enviado', 'cancelado'],
+                'enviado' => ['entregado'],
+            ]
             : [
                 'pendiente' => ['pagado', 'cancelado'],
                 'pagado' => ['enviado'],

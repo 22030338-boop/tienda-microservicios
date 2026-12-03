@@ -155,9 +155,18 @@ export class App implements OnInit {
 
     if (!clave || !this.pedidoPagadoPendienteEnvioId) return;
 
+    const datosPendientes = {
+      pedidoId: this.pedidoPagadoPendienteEnvioId,
+      destinatario: this.destinatarioEnvio.trim(),
+      direccion: this.direccionEnvio.trim(),
+      ciudad: this.ciudadEnvio.trim(),
+      zona: this.zonaEnvio,
+      peso: this.pesoPaquete
+    };
+
     localStorage.setItem(
       clave,
-      String(this.pedidoPagadoPendienteEnvioId)
+      JSON.stringify(datosPendientes)
     );
   }
 
@@ -172,7 +181,20 @@ export class App implements OnInit {
 
     if (!guardado) return;
 
-    const pedidoId = Number(guardado);
+    let registro: any;
+
+    try {
+      registro = JSON.parse(guardado);
+    } catch {
+      // Compatibilidad con el formato anterior: solo guardaba el ID.
+      registro = Number(guardado);
+    }
+
+    const pedidoId = Number(
+      typeof registro === 'number'
+        ? registro
+        : registro?.pedidoId
+    );
 
     if (!Number.isSafeInteger(pedidoId) || pedidoId <= 0) {
       localStorage.removeItem(clave);
@@ -180,6 +202,39 @@ export class App implements OnInit {
     }
 
     this.pedidoPagadoPendienteEnvioId = pedidoId;
+
+    // Restaurar los datos de entrega guardados junto al pedido.
+    if (registro && typeof registro === 'object') {
+      this.destinatarioEnvio =
+        typeof registro.destinatario === 'string'
+          ? registro.destinatario
+          : '';
+
+      this.direccionEnvio =
+        typeof registro.direccion === 'string'
+          ? registro.direccion
+          : '';
+
+      this.ciudadEnvio =
+        typeof registro.ciudad === 'string'
+          ? registro.ciudad
+          : '';
+
+      if (
+        registro.zona === 'local' ||
+        registro.zona === 'regional' ||
+        registro.zona === 'nacional'
+      ) {
+        this.zonaEnvio = registro.zona;
+      }
+
+      const peso = Number(registro.peso);
+
+      if (Number.isFinite(peso) && peso > 0 && peso <= 100) {
+        this.pesoPaquete = peso;
+      }
+    }
+
     this.mensajeCompra =
       `El pedido #${pedidoId} ya está pagado. ` +
       'Vamos a verificar su envío antes de realizar otra operación.';
